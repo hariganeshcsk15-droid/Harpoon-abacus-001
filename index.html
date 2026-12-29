@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+  <title>G1689 · Harpoon Abacus</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+  <div id="app" class="app">
+    <canvas id="gameCanvas" aria-label="G1689 Harpoon Abacus game board"></canvas>
+
+    <!-- Top Maritime Brass HUD -->
+    <header id="hud" class="hud hidden" aria-live="polite">
+      <div class="hud-cluster hud-left">
+        <div class="hud-pill">
+          <span class="hud-label">SCORE</span>
+          <span id="scoreVal" class="hud-value">0</span>
+        </div>
+        <div class="hud-pill hud-pill-subtle">
+          <span class="hud-label">BEST</span>
+          <span id="bestVal" class="hud-value">0</span>
+        </div>
+        <div id="comboBadge" class="combo-badge hidden">
+          <span id="comboVal">×1</span>
+        </div>
+      </div>
+
+      <div class="hud-cluster hud-center">
+        <div class="manifest-pill">
+          <span id="modeTag" class="mode-tag">VOYAGE</span>
+          <span class="hud-divider">·</span>
+          <span id="waveLabel" class="wave-label">WAVE 1</span>
+          <span class="hud-divider">·</span>
+          <span id="targetManifest" class="manifest-digits">00000</span>
+        </div>
+        <div class="tide-track" aria-label="Tide timer">
+          <div id="tideFill" class="tide-fill"></div>
+          <span id="tideText" class="tide-text">45.0s</span>
+        </div>
+      </div>
+
+      <div class="hud-cluster hud-right">
+        <div id="livesRack" class="lives-rack" aria-label="Hull rivets">
+          <span class="rivet" data-index="0"></span>
+          <span class="rivet" data-index="1"></span>
+          <span class="rivet" data-index="2"></span>
+        </div>
+        <button id="muteBtn" class="icon-btn" type="button" title="Mute / Unmute (M)" aria-label="Toggle sound">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M11 5L6 9H2v6h4l5 4V5z"/>
+            <path id="soundWave1" d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path id="soundWave2" d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+            <path id="soundMute" class="hidden" d="M22 9l-6 6M16 9l6 6"/>
+          </svg>
+        </button>
+        <button id="pauseBtn" class="icon-btn" type="button" title="Pause (P)" aria-label="Pause game">
+          <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round">
+            <line x1="8" y1="5" x2="8" y2="19"/>
+            <line x1="16" y1="5" x2="16" y2="19"/>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Bottom Compact Controls Bar -->
+    <footer id="controlsBar" class="controls-bar hidden">
+      <span class="ctrl-item"><kbd>←</kbd><kbd>→</kbd> Slide</span>
+      <span class="ctrl-sep">·</span>
+      <span class="ctrl-item"><kbd>Space</kbd> / Click <b>+1</b></span>
+      <span class="ctrl-sep">·</span>
+      <span class="ctrl-item"><kbd>↑</kbd> / Top Bead <b>5</b></span>
+      <span class="ctrl-sep">·</span>
+      <span class="ctrl-item"><kbd>↓</kbd> / R-Click <b>−1</b></span>
+      <span class="ctrl-sep">·</span>
+      <span class="ctrl-item"><kbd>E</kbd> Clear Rod</span>
+    </footer>
+
+    <!-- Start / Title Overlay -->
+    <section id="titleOverlay" class="overlay">
+      <div class="card card-title">
+        <div class="emblem-code">G1689</div>
+        <h1 class="game-title">HARPOON ABACUS</h1>
+        <p class="game-tagline">Skew the earth beads. Snatch the five. Seal the brass manifest before the tide turns.</p>
+
+        <div class="mode-switch" role="radiogroup" aria-label="Game mode">
+          <button id="modeVoyageBtn" class="mode-btn active" type="button" data-mode="voyage">VOYAGE</button>
+          <button id="modeBlitzBtn" class="mode-btn" type="button" data-mode="blitz">BLITZ 60s</button>
+        </div>
+
+        <button id="playBtn" class="primary-btn" type="button">LAUNCH HARPOON</button>
+
+        <div class="legend-row">
+          <span class="legend-chip"><span class="bead-dot dot-earth"></span> Earth = 1</span>
+          <span class="legend-chip"><span class="bead-dot dot-heaven"></span> Heaven = 5</span>
+          <span class="legend-chip"><span class="bead-dot dot-crab"></span> Crab = Shoot!</span>
+          <span class="legend-chip"><span class="bead-dot dot-pearl"></span> Pearl = +5s</span>
+        </div>
+
+        <div class="best-ribbon">
+          BEST <strong id="titleBestVal">0</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Pause Overlay -->
+    <section id="pauseOverlay" class="overlay hidden">
+      <div class="card card-compact">
+        <div class="emblem-code">PAUSED</div>
+        <h2 class="overlay-heading">HARPOON LOCKED</h2>
+        <div class="btn-stack">
+          <button id="resumeBtn" class="primary-btn" type="button">RESUME</button>
+          <button id="restartFromPauseBtn" class="secondary-btn" type="button">RESTART</button>
+          <button id="menuFromPauseBtn" class="ghost-btn" type="button">TITLE SCREEN</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Game Over Overlay -->
+    <section id="gameOverOverlay" class="overlay hidden">
+      <div class="card card-compact">
+        <div id="goBadge" class="emblem-code">VOYAGE ENDED</div>
+        <h2 id="goHeading" class="overlay-heading">TIDE OVERRUN</h2>
+        <div id="newBestBanner" class="new-best-banner hidden">★ NEW HIGH SCORE ★</div>
+        <div class="stats-grid">
+          <div class="stat-box">
+            <span class="stat-label">SCORE</span>
+            <span id="goScore" class="stat-val">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">BEST</span>
+            <span id="goBest" class="stat-val">0</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">WAVE</span>
+            <span id="goWave" class="stat-val">1</span>
+          </div>
+          <div class="stat-box">
+            <span class="stat-label">MAX COMBO</span>
+            <span id="goCombo" class="stat-val">×1</span>
+          </div>
+        </div>
+        <div class="btn-stack">
+          <button id="retryBtn" class="primary-btn" type="button">PLAY AGAIN</button>
+          <button id="menuFromGoBtn" class="ghost-btn" type="button">CHANGE MODE</button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <script src="script.js"></script>
+</body>
+</html>
