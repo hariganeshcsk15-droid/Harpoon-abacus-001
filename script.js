@@ -1,6 +1,6 @@
 /* ==========================================================================
-   G1689 · HARPOON ABACUS
-   Single-screen 2D HTML5 Canvas maritime Soroban-harpoon arcade game
+   G1689 · HARPOON ABACUS — Sky-Whale Cloud Dock & Elevated Harbour
+   Single-screen 2D HTML5 Canvas maritime-sky Soroban-harpoon puzzle game
    ========================================================================== */
 
 (() => {
@@ -55,6 +55,7 @@
   // ---------- Constants ----------
   const NUM_RODS = 5;
   const EARTH_COUNT = 4;
+  const ROMAN_COLS = ['I', 'II', 'III', 'IV', 'V'];
   const STORAGE_KEYS = {
     voyage: 'g1689_harpoon_abacus_best_voyage',
     blitz: 'g1689_harpoon_abacus_best_blitz',
@@ -65,19 +66,19 @@
   const STAGE_W = 860;
   const STAGE_H = 540;
 
-  // Abacus geometry inside stage
-  const FRAME_X = 68;
-  const FRAME_Y = 74;
-  const FRAME_W = STAGE_W - FRAME_X * 2; // 724
-  const FRAME_H = 346;
-  const FRAME_PAD_X = 48;
+  // Wooden Abacus geometry inside stage
+  const FRAME_X = 72;
+  const FRAME_Y = 78;
+  const FRAME_W = STAGE_W - FRAME_X * 2; // 716
+  const FRAME_H = 344;
+  const FRAME_PAD_X = 52;
 
   const ROD_SPACING = (FRAME_W - FRAME_PAD_X * 2) / (NUM_RODS - 1);
   const ROD_XS = Array.from({ length: NUM_RODS }, (_, i) => FRAME_X + FRAME_PAD_X + i * ROD_SPACING);
 
   const HEAVEN_TOP = FRAME_Y + 14;
-  const BEAM_H = 28;
-  const BEAM_Y = FRAME_Y + 124;
+  const BEAM_H = 30;
+  const BEAM_Y = FRAME_Y + 122;
   const BEAM_BOTTOM = BEAM_Y + BEAM_H;
   const EARTH_BOTTOM = FRAME_Y + FRAME_H - 20;
 
@@ -87,10 +88,33 @@
   const EARTH_STEP = 38;
 
   const MEDALLION_Y = FRAME_Y - 34;
-  const RAIL_Y = FRAME_Y + FRAME_H + 80;
+  const RAIL_Y = FRAME_Y + FRAME_H + 74;
 
   // Pentatonic chime scale (Hz) for ascending rod-lock combos
   const CHIME_FREQS = [392.0, 440.0, 493.88, 587.33, 659.25, 783.99, 880.0, 987.77];
+
+  // Consistent Sky-Whale Harbour Palette
+  const PAL = {
+    skyZenith: '#285884',
+    skyUpper: '#437fae',
+    skyMid: '#7cb0cf',
+    skyMist: '#bcd9e6',
+    skyGold: '#f3d8ad',
+    sunCore: '#fff6da',
+    walnutDark: '#26140a',
+    walnutMid: '#4c2b16',
+    cedarMid: '#714021',
+    cedarHi: '#9b5c31',
+    brassHi: '#fce5ab',
+    brassMid: '#d49d46',
+    brassLo: '#7e521b',
+    parchment: '#f8eed9',
+    inkWarm: '#2a180d',
+    slateRecess: '#1f2b38',
+    slateDeep: '#15202b',
+    lanternGlow: '#ffd573',
+    windLight: 'rgba(255, 250, 236, 0.34)',
+  };
 
   // ---------- Audio Synthesizer (Procedural Web Audio) ----------
   const AudioEngine = {
@@ -161,42 +185,42 @@
     },
 
     playTick(freq = 300) {
-      this.playTone({ freq, endFreq: freq * 0.85, type: 'sine', gain: 0.03, dur: 0.035 });
+      this.playTone({ freq, endFreq: freq * 0.85, type: 'sine', gain: 0.028, dur: 0.032 });
     },
 
     playLaunch(overdrive = false) {
-      this.playNoise({ freq: overdrive ? 1500 : 1050, q: 1.4, gain: 0.08, dur: 0.09 });
+      this.playNoise({ freq: overdrive ? 1500 : 1080, q: 1.5, gain: 0.075, dur: 0.09 });
       this.playTone({
-        freq: overdrive ? 320 : 210,
-        endFreq: overdrive ? 760 : 480,
+        freq: overdrive ? 320 : 215,
+        endFreq: overdrive ? 760 : 490,
         type: 'sawtooth',
-        gain: 0.045,
-        dur: 0.075,
+        gain: 0.04,
+        dur: 0.07,
       });
     },
 
     playEarthClack(count = 1) {
       const pitch = 290 + count * 38;
-      this.playTone({ freq: pitch, endFreq: pitch * 0.55, type: 'triangle', gain: 0.16, dur: 0.075 });
-      this.playNoise({ freq: 1450 + count * 120, q: 3.2, gain: 0.09, dur: 0.045 });
+      this.playTone({ freq: pitch, endFreq: pitch * 0.56, type: 'triangle', gain: 0.16, dur: 0.075 });
+      this.playNoise({ freq: 1450 + count * 120, q: 3.3, gain: 0.085, dur: 0.045 });
     },
 
     playHeavenSlam() {
-      this.playTone({ freq: 205, endFreq: 96, type: 'triangle', gain: 0.22, dur: 0.13 });
-      this.playTone({ freq: 620, endFreq: 495, type: 'sine', gain: 0.09, dur: 0.18, delay: 0.01 });
-      this.playNoise({ freq: 920, q: 2.5, gain: 0.11, dur: 0.065 });
+      this.playTone({ freq: 210, endFreq: 98, type: 'triangle', gain: 0.22, dur: 0.13 });
+      this.playTone({ freq: 630, endFreq: 500, type: 'sine', gain: 0.09, dur: 0.18, delay: 0.01 });
+      this.playNoise({ freq: 940, q: 2.5, gain: 0.105, dur: 0.065 });
     },
 
     playReelBack() {
-      this.playTone({ freq: 440, endFreq: 210, type: 'triangle', gain: 0.1, dur: 0.08 });
-      this.playNoise({ freq: 1850, q: 4, gain: 0.055, dur: 0.05 });
+      this.playTone({ freq: 440, endFreq: 210, type: 'triangle', gain: 0.095, dur: 0.08 });
+      this.playNoise({ freq: 1850, q: 4, gain: 0.052, dur: 0.05 });
     },
 
     playLockChime(comboIdx) {
       const f = CHIME_FREQS[Math.min(CHIME_FREQS.length - 1, Math.max(0, comboIdx))];
-      this.playTone({ freq: f, type: 'triangle', gain: 0.16, dur: 0.34 });
-      this.playTone({ freq: f * 2, type: 'sine', gain: 0.09, dur: 0.28, delay: 0.02 });
-      this.playTone({ freq: f * 1.5, type: 'sine', gain: 0.06, dur: 0.24, delay: 0.04 });
+      this.playTone({ freq: f, type: 'triangle', gain: 0.15, dur: 0.34 });
+      this.playTone({ freq: f * 2, type: 'sine', gain: 0.085, dur: 0.28, delay: 0.02 });
+      this.playTone({ freq: f * 1.5, type: 'sine', gain: 0.055, dur: 0.24, delay: 0.04 });
     },
 
     playGrandReckoning() {
@@ -205,12 +229,12 @@
         this.playTone({ freq: f, type: 'triangle', gain: 0.13, dur: 0.45, delay: i * 0.065 });
         this.playTone({ freq: f * 2, type: 'sine', gain: 0.05, dur: 0.35, delay: i * 0.065 + 0.015 });
       });
-      this.playNoise({ freq: 720, q: 0.9, gain: 0.06, dur: 0.35, delay: 0.05 });
+      this.playNoise({ freq: 720, q: 0.9, gain: 0.055, dur: 0.34, delay: 0.05 });
     },
 
     playCrabHit() {
-      this.playTone({ freq: 520, endFreq: 180, type: 'square', gain: 0.09, dur: 0.11 });
-      this.playNoise({ freq: 2100, q: 2.2, gain: 0.11, dur: 0.08 });
+      this.playTone({ freq: 520, endFreq: 180, type: 'square', gain: 0.085, dur: 0.11 });
+      this.playNoise({ freq: 2100, q: 2.2, gain: 0.1, dur: 0.08 });
     },
 
     playPearlHit() {
@@ -220,8 +244,8 @@
     },
 
     playBumpError() {
-      this.playTone({ freq: 145, endFreq: 72, type: 'sawtooth', gain: 0.14, dur: 0.24 });
-      this.playNoise({ freq: 380, q: 1.3, gain: 0.12, dur: 0.18 });
+      this.playTone({ freq: 145, endFreq: 72, type: 'sawtooth', gain: 0.13, dur: 0.24 });
+      this.playNoise({ freq: 380, q: 1.3, gain: 0.11, dur: 0.18 });
     },
 
     playTideBell() {
@@ -232,8 +256,8 @@
 
   // ---------- Game State ----------
   const state = {
-    mode: 'voyage', // 'voyage' | 'blitz'
-    phase: 'menu',  // 'menu' | 'playing' | 'paused' | 'wave_clear' | 'gameover'
+    mode: 'voyage',
+    phase: 'menu',
     time: 0,
     score: 0,
     best: 0,
@@ -258,18 +282,26 @@
     spawnPearlTimer: 10.5,
     selectedRod: 2,
     carriageX: ROD_XS[2],
-    carriageVel: 0,
+    prevCarriageX: ROD_XS[2],
     carriageRecoil: 0,
+    wheelAngle: 0,
+    winchAngle: 0,
     pointerStage: { x: ROD_XS[2], y: RAIL_Y, inside: false },
-    hoverTarget: null, // { type: 'heaven'|'earth'|'crab'|'pearl'|'rod', rod, index? }
+    hoverTarget: null,
     rods: [],
     harpoon: null,
     crabs: [],
     pearls: [],
     particles: [],
-    bubbles: [],
     popups: [],
     rings: [],
+    // Ambient elevated sky-whale harbour systems
+    clouds: [],
+    windStreaks: [],
+    motes: [],
+    ambientTokens: [],
+    whales: [],
+    woodGrain: [],
   };
 
   // Viewport transform
@@ -282,7 +314,7 @@
     offsetY: 0,
   };
 
-  // ---------- Helpers ----------
+  // ---------- Utility Helpers ----------
   function clamp(v, min, max) {
     return v < min ? min : v > max ? max : v;
   }
@@ -312,6 +344,113 @@
     soundMute.classList.toggle('hidden', !AudioEngine.muted);
   }
 
+  function roundRectPath(x, y, w, h, r) {
+    const rr = Math.min(r, w * 0.5, h * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(x + rr, y);
+    ctx.arcTo(x + w, y, x + w, y + h, rr);
+    ctx.arcTo(x + w, y + h, x, y + h, rr);
+    ctx.arcTo(x, y + h, x, y, rr);
+    ctx.arcTo(x, y, x + w, y, rr);
+    ctx.closePath();
+  }
+
+  // ---------- Procedural Atmosphere Generators ----------
+  function initAtmosphere() {
+    // 3-layer cumulus cloud banks
+    state.clouds = [];
+    const makeCloud = (layer, idx, total) => {
+      const baseScale = layer === 0 ? 1.45 : layer === 1 ? 1.0 : 1.3;
+      const lobes = [];
+      const count = 4 + (idx % 3);
+      for (let i = 0; i < count; i++) {
+        const t = i / (count - 1);
+        lobes.push({
+          ox: (t - 0.5) * 155 * baseScale,
+          oy: (Math.sin(t * Math.PI) * -28 + (i % 2 === 0 ? -8 : 6)) * baseScale,
+          r: (34 + Math.sin(t * Math.PI) * 32 + (i % 2) * 8) * baseScale,
+        });
+      }
+      return {
+        layer,
+        x: ((idx + Math.random() * 0.6) / total) * 1.3 - 0.15,
+        y: layer === 0 ? 0.28 + Math.random() * 0.34 : layer === 1 ? 0.58 + Math.random() * 0.24 : 0.86 + Math.random() * 0.15,
+        spd: layer === 0 ? 0.004 + Math.random() * 0.003 : layer === 1 ? 0.009 + Math.random() * 0.005 : 0.017 + Math.random() * 0.008,
+        scale: baseScale * (0.78 + Math.random() * 0.42),
+        lobes,
+      };
+    };
+
+    for (let i = 0; i < 6; i++) state.clouds.push(makeCloud(0, i, 6));
+    for (let i = 0; i < 6; i++) state.clouds.push(makeCloud(1, i, 6));
+    for (let i = 0; i < 5; i++) state.clouds.push(makeCloud(2, i, 5));
+
+    // Flowing wind ribbons
+    state.windStreaks = Array.from({ length: 12 }, () => ({
+      x: Math.random() * 1.2 - 0.1,
+      y: 0.08 + Math.random() * 0.78,
+      len: 85 + Math.random() * 140,
+      spd: 0.065 + Math.random() * 0.085,
+      amp: 5 + Math.random() * 11,
+      phase: Math.random() * Math.PI * 2,
+      alpha: 0.12 + Math.random() * 0.22,
+      width: 1.2 + Math.random() * 1.5,
+    }));
+
+    // Sunlit drifting pollen / sky-lantern motes
+    state.motes = Array.from({ length: 34 }, () => ({
+      x: Math.random(),
+      y: Math.random(),
+      r: 1.2 + Math.random() * 2.6,
+      vx: 0.012 + Math.random() * 0.025,
+      vy: -0.004 - Math.random() * 0.008,
+      phase: Math.random() * Math.PI * 2,
+      alpha: 0.25 + Math.random() * 0.5,
+    }));
+
+    // Ambient floating harbour tokens around the side docks & suspended bridges
+    state.ambientTokens = [
+      { side: 'left', ox: -165, oy: 128, phase: 0.2, kind: 'diamond', glyph: '✦' },
+      { side: 'left', ox: -128, oy: 245, phase: 1.8, kind: 'coin', glyph: '5' },
+      { side: 'left', ox: -215, oy: 340, phase: 3.1, kind: 'diamond', glyph: '◆' },
+      { side: 'right', ox: 150, oy: 112, phase: 0.9, kind: 'coin', glyph: '1' },
+      { side: 'right', ox: 205, oy: 256, phase: 2.5, kind: 'diamond', glyph: '✦' },
+      { side: 'right', ox: 132, oy: 356, phase: 4.1, kind: 'coin', glyph: 'V' },
+    ];
+
+    // Two gliding Sky-Whales at different atmospheric depths
+    state.whales = [
+      {
+        depth: 0, // far calf whale
+        x: 0.22,
+        y: 0.21,
+        spd: 0.0085,
+        dir: 1,
+        scale: 0.52,
+        phase: 0.8,
+        harness: false,
+      },
+      {
+        depth: 1, // grand harbour sky-whale
+        x: 0.78,
+        y: 0.71,
+        spd: 0.0115,
+        dir: -1,
+        scale: 0.95,
+        phase: 2.4,
+        harness: true,
+      },
+    ];
+
+    // Subtle deterministic wood-grain offsets for timber frame
+    state.woodGrain = Array.from({ length: 18 }, (_, i) => ({
+      offset: (i / 18),
+      wave: Math.sin(i * 1.9) * 3,
+      alpha: 0.08 + (i % 3) * 0.035,
+    }));
+  }
+
+  // ---------- Soroban Rod Logic ----------
   function earthRestY(index, isCounted) {
     if (isCounted) {
       return BEAM_BOTTOM + BEAD_RY_EARTH + 5 + index * EARTH_STEP;
@@ -329,7 +468,7 @@
   }
 
   function createRod(index, target) {
-    const rod = {
+    return {
       index,
       x: ROD_XS[index],
       target,
@@ -346,7 +485,6 @@
       lockTime: 0,
       jamFlash: 0,
     };
-    return rod;
   }
 
   function snapBeadPositions(rod) {
@@ -363,7 +501,6 @@
     for (let i = 0; i < NUM_RODS; i++) {
       targets.push(minVal + Math.floor(Math.random() * (maxVal - minVal + 1)));
     }
-    // Ensure at least two targets use the Heaven 5-bead so core Soroban rhythm shines
     const fives = targets.filter((t) => t >= 5).length;
     if (fives < 2) {
       const idxs = [0, 1, 2, 3, 4].sort(() => Math.random() - 0.5);
@@ -371,7 +508,6 @@
         targets[idxs[k]] = 5 + Math.floor(Math.random() * (maxVal - 4));
       }
     }
-    // Ensure not all rods share the exact same number
     if (targets.every((t) => t === targets[0])) {
       targets[2] = targets[2] >= 6 ? targets[2] - 2 : targets[2] + 2;
     }
@@ -388,7 +524,6 @@
     const targets = generateWaveTargets(wave);
     state.rods = targets.map((t, i) => createRod(i, t));
 
-    // From Wave 3 onward in Voyage mode, pre-scramble 1-2 rods so Reel-Back shines!
     if (state.mode === 'voyage' && wave >= 3) {
       const scrambleCount = wave >= 6 ? 2 : 1;
       const indices = [0, 1, 2, 3, 4].sort(() => Math.random() - 0.5).slice(0, scrambleCount);
@@ -404,7 +539,6 @@
       }
     }
 
-    // Surge bonus rod from Wave 2+
     state.surgeRod = wave >= 2 ? Math.floor(Math.random() * NUM_RODS) : -1;
 
     if (state.mode === 'voyage') {
@@ -440,7 +574,7 @@
     state.rings = [];
     state.selectedRod = 2;
     state.carriageX = ROD_XS[2];
-    state.carriageVel = 0;
+    state.prevCarriageX = ROD_XS[2];
     state.carriageRecoil = 0;
     state.shakeMag = 0;
     state.flashAlpha = 0;
@@ -489,6 +623,7 @@
     state.surgeRod = -1;
     state.selectedRod = 2;
     state.carriageX = ROD_XS[2];
+    state.prevCarriageX = ROD_XS[2];
   }
 
   function togglePause() {
@@ -501,7 +636,7 @@
     }
   }
 
-  function triggerGameOver(reason = 'TIDE OVERRUN') {
+  function triggerGameOver(reason = 'WINDS SHIFTED') {
     state.phase = 'gameover';
     state.harpoon = null;
     const prevBest = loadBest(state.mode);
@@ -511,7 +646,7 @@
       state.best = state.score;
     }
 
-    goBadge.textContent = state.mode === 'blitz' ? 'BLITZ COMPLETE' : 'VOYAGE ENDED';
+    goBadge.textContent = state.mode === 'blitz' ? 'BLITZ COMPLETE' : 'DOCK CLOSED';
     goHeading.textContent = reason;
     goScore.textContent = state.score.toLocaleString();
     goBest.textContent = state.best.toLocaleString();
@@ -525,7 +660,7 @@
     AudioEngine.playTideBell();
   }
 
-  // ---------- HUD Synchronization ----------
+  // ---------- Cached HUD Sync ----------
   const hudCache = {};
   function setTextCached(key, el, val) {
     if (hudCache[key] !== val) {
@@ -563,7 +698,7 @@
     });
   }
 
-  // ---------- Particles, Popups & Effects ----------
+  // ---------- Particles, Popups & Rings ----------
   function spawnParticles(x, y, count, color, speed = 170, spread = Math.PI * 2, baseAngle = -Math.PI / 2, size = 3.6) {
     for (let i = 0; i < count; i++) {
       const ang = baseAngle + (Math.random() - 0.5) * spread;
@@ -577,7 +712,7 @@
         maxLife: 0.68,
         size: size * (0.55 + Math.random() * 0.85),
         color,
-        gravity: 340,
+        gravity: 320,
       });
     }
   }
@@ -607,17 +742,6 @@
     });
   }
 
-  function initBubbles() {
-    state.bubbles = Array.from({ length: 34 }, () => ({
-      x: Math.random(),
-      y: Math.random(),
-      r: 1.8 + Math.random() * 4.5,
-      spd: 0.015 + Math.random() * 0.035,
-      wobble: Math.random() * Math.PI * 2,
-      alpha: 0.08 + Math.random() * 0.2,
-    }));
-  }
-
   // ---------- Harpoon & Bead Actions ----------
   function flushPendingHarpoon() {
     if (!state.harpoon) return;
@@ -630,31 +754,24 @@
   function fireHarpoon(action) {
     if (state.phase !== 'playing') return;
     AudioEngine.ensure();
-
-    // Immediately resolve any prior in-flight strike so rapid arcade input never drops!
     flushPendingHarpoon();
 
     state.selectedRod = action.rod;
     const isCrab = action.type === 'crab';
     const isPearl = action.type === 'pearl';
-    const targetX = isCrab ? action.x : isPearl ? action.x : ROD_XS[action.rod];
+    const targetX = isCrab || isPearl ? action.x : ROD_XS[action.rod];
 
     let targetY = BEAM_BOTTOM + 6;
     if (action.type === 'heaven_toggle') {
-      const rod = state.rods[action.rod];
-      targetY = rod.heavenY;
+      targetY = state.rods[action.rod].heavenY;
     } else if (action.type === 'earth_set') {
-      const rod = state.rods[action.rod];
-      const idx = clamp(action.index, 0, EARTH_COUNT - 1);
-      targetY = rod.earthY[idx];
+      targetY = state.rods[action.rod].earthY[clamp(action.index, 0, EARTH_COUNT - 1)];
     } else if (action.type === 'earth_up') {
       const rod = state.rods[action.rod];
-      const idx = Math.min(EARTH_COUNT - 1, rod.earthActive);
-      targetY = rod.earthY[idx];
+      targetY = rod.earthY[Math.min(EARTH_COUNT - 1, rod.earthActive)];
     } else if (action.type === 'earth_down') {
       const rod = state.rods[action.rod];
-      const idx = Math.max(0, rod.earthActive - 1);
-      targetY = rod.earthY[idx];
+      targetY = rod.earthY[Math.max(0, rod.earthActive - 1)];
     } else if (action.type === 'clear') {
       targetY = BEAM_Y + BEAM_H * 0.5;
     } else if (isCrab || isPearl) {
@@ -679,13 +796,12 @@
 
     state.carriageRecoil = 11;
     AudioEngine.playLaunch(overdrive);
-    spawnParticles(targetX, RAIL_Y - 22, 6, overdrive ? '#ffd978' : '#7fe6d6', 110, 1.3, -Math.PI / 2, 2.6);
+    spawnParticles(targetX, RAIL_Y - 22, 6, overdrive ? '#ffd978' : '#ffe6b0', 115, 1.3, -Math.PI / 2, 2.5);
   }
 
   function resolveHarpoonAction(hp) {
     hp.resolved = true;
 
-    // Interception: Barnacle Crab
     if (hp.type === 'crab') {
       const idx = state.crabs.findIndex((c) => c.id === hp.entityId);
       if (idx !== -1) {
@@ -699,16 +815,15 @@
         state.hitstop = 0.04;
         state.shakeMag = Math.max(state.shakeMag, 6.5);
         AudioEngine.playCrabHit();
-        spawnParticles(crab.x, crab.y, 18, '#ff7d5e', 240, Math.PI * 2, 0, 4);
-        spawnParticles(crab.x, crab.y, 8, '#ffd480', 180, Math.PI * 2, 0, 3);
-        spawnRing(crab.x, crab.y, '#ff8d6b', 58);
-        spawnPopup(crab.x, crab.y - 16, `CRAB +${pts}`, '#ffad87', 19);
+        spawnParticles(crab.x, crab.y, 18, '#ef7b5b', 240, Math.PI * 2, 0, 4);
+        spawnParticles(crab.x, crab.y, 8, '#ffe099', 180, Math.PI * 2, 0, 3);
+        spawnRing(crab.x, crab.y, '#ff8f6d', 58);
+        spawnPopup(crab.x, crab.y - 16, `BEETLE +${pts}`, '#ffb08e', 19);
         updateHUD();
       }
       return;
     }
 
-    // Interception: Golden Nautilus Pearl
     if (hp.type === 'pearl') {
       const idx = state.pearls.findIndex((p) => p.id === hp.entityId);
       if (idx !== -1) {
@@ -717,28 +832,25 @@
         const timeGain = state.mode === 'blitz' ? 6 : 5;
         state.tideTime = Math.min(state.tideMax, state.tideTime + timeGain);
         state.overdriveTimer = Math.max(state.overdriveTimer, 6.5);
-        const pts = 300;
-        state.score += pts;
+        state.score += 300;
         state.hitstop = 0.04;
         state.flashAlpha = 0.2;
-        state.flashColor = '#ffe899';
+        state.flashColor = '#ffeaa4';
         AudioEngine.playPearlHit();
-        spawnParticles(pearl.x, pearl.y, 22, '#fff0b3', 250, Math.PI * 2, 0, 4);
+        spawnParticles(pearl.x, pearl.y, 22, '#fff2bc', 250, Math.PI * 2, 0, 4);
         spawnRing(pearl.x, pearl.y, '#ffe899', 82);
-        spawnPopup(pearl.x, pearl.y - 18, `+${timeGain}s · GOLD TIDE!`, '#fff0a8', 20);
+        spawnPopup(pearl.x, pearl.y - 18, `+${timeGain}s · GOLD WIND!`, '#fff2b0', 20);
         updateHUD();
       }
       return;
     }
 
-    // Rod bead manipulation
     const rod = state.rods[hp.rod];
     if (!rod) return;
 
     if (rod.locked) {
-      // Soft feedback ping so locked rods feel solid and protected
       AudioEngine.playTick(680);
-      spawnRing(rod.x, BEAM_Y + BEAM_H * 0.5, '#72f0c2', 36);
+      spawnRing(rod.x, BEAM_Y + BEAM_H * 0.5, '#7debc2', 36);
       return;
     }
 
@@ -774,7 +886,7 @@
             rod.earthSquash[i] = 0.24;
           }
           AudioEngine.playEarthClack(diff);
-          spawnParticles(rod.x, BEAM_BOTTOM + 4, 8 + diff * 3, '#64e6d2', 150, Math.PI, Math.PI / 2, 3.2);
+          spawnParticles(rod.x, BEAM_BOTTOM + 4, 8 + diff * 3, '#72e3d4', 150, Math.PI, Math.PI / 2, 3.2);
         } else {
           for (let i = targetCount; i < prev; i++) {
             rod.earthVel[i] = 280;
@@ -792,7 +904,7 @@
         effectY = earthRestY(idx, true);
         changed = true;
         AudioEngine.playEarthClack(1);
-        spawnParticles(rod.x, BEAM_BOTTOM + 4, 9, '#64e6d2', 150, Math.PI, Math.PI / 2, 3.2);
+        spawnParticles(rod.x, BEAM_BOTTOM + 4, 9, '#72e3d4', 150, Math.PI, Math.PI / 2, 3.2);
       } else {
         AudioEngine.playTick(180);
       }
@@ -836,10 +948,9 @@
     }
   }
 
-  function checkRodMatch(rod, effectY) {
+  function checkRodMatch(rod) {
     const val = rodValue(rod);
     if (val !== rod.target) {
-      // Soft track when player overshoots target
       if (val > rod.target) {
         state.waveMistakes++;
         spawnPopup(rod.x, MEDALLION_Y + 46, 'OVER!', '#ff9d7a', 14);
@@ -847,7 +958,6 @@
       return;
     }
 
-    // EXACT MATCH — LOCK ROD!
     rod.locked = true;
     rod.lockFlash = 1.0;
     rod.lockTime = 0;
@@ -867,7 +977,6 @@
       state.overdriveTimer = Math.max(state.overdriveTimer, 4.2);
     }
 
-    // Move surge bonus to another unlocked rod if available
     if (isSurge) {
       const open = state.rods.filter((r) => !r.locked).map((r) => r.index);
       state.surgeRod = open.length ? open[Math.floor(Math.random() * open.length)] : -1;
@@ -878,15 +987,14 @@
     AudioEngine.playLockChime(state.combo - 1);
 
     spawnParticles(rod.x, MEDALLION_Y, 16, '#ffe59c', 220, Math.PI * 2, 0, 3.8);
-    spawnParticles(rod.x, BEAM_Y + BEAM_H * 0.5, 14, '#5df0c3', 190, Math.PI * 2, 0, 3.4);
-    spawnRing(rod.x, MEDALLION_Y, isSurge ? '#ffe280' : '#5ef0c1', 64);
+    spawnParticles(rod.x, BEAM_Y + BEAM_H * 0.5, 14, '#6cf0c6', 190, Math.PI * 2, 0, 3.4);
+    spawnRing(rod.x, MEDALLION_Y, isSurge ? '#ffe280' : '#6cf0c6', 64);
 
     const tag = isSurge ? `SURGE +${pts}` : `+${pts}`;
-    spawnPopup(rod.x, MEDALLION_Y - 12, tag, isSurge ? '#ffe685' : '#80ffd4', isSurge ? 21 : 19);
+    spawnPopup(rod.x, MEDALLION_Y - 12, tag, isSurge ? '#ffe685' : '#90ffda', isSurge ? 21 : 19);
 
     updateHUD();
 
-    // Check Grand Reckoning (all 5 rods locked!)
     if (state.rods.every((r) => r.locked)) {
       triggerGrandReckoning();
     }
@@ -911,19 +1019,19 @@
       saveBest(state.mode, state.best);
     }
 
-    state.flashAlpha = 0.32;
-    state.flashColor = '#ffe8a3';
-    state.shakeMag = Math.max(state.shakeMag, 9);
+    state.flashAlpha = 0.28;
+    state.flashColor = '#ffebb0';
+    state.shakeMag = Math.max(state.shakeMag, 8.5);
     AudioEngine.playGrandReckoning();
 
     const cx = STAGE_W * 0.5;
     const cy = BEAM_Y + BEAM_H * 0.5;
     spawnRing(cx, cy, '#ffe59c', 260);
     spawnParticles(cx, cy, 42, '#ffe082', 340, Math.PI * 2, 0, 4.5);
-    spawnParticles(cx, cy, 24, '#5ef0c1', 270, Math.PI * 2, 0, 3.8);
-    spawnPopup(cx, BEAM_Y - 36, `GRAND RECKONING! +${waveBonus}`, '#fff1b5', 26);
+    spawnParticles(cx, cy, 24, '#6cf0c6', 270, Math.PI * 2, 0, 3.8);
+    spawnPopup(cx, BEAM_Y - 36, `GRAND RECKONING! +${waveBonus}`, '#fff2bd', 25);
     if (perfectBonus > 0) {
-      spawnPopup(cx, BEAM_Y - 6, `CLEAN SWEEP +${perfectBonus}`, '#78ffd6', 17);
+      spawnPopup(cx, BEAM_Y - 6, `CLEAN SWEEP +${perfectBonus}`, '#8affda', 17);
     }
     updateHUD();
   }
@@ -935,7 +1043,6 @@
     if (state.mode !== 'voyage' || state.wave < 2) return;
     if (state.crabs.length >= Math.min(3, 1 + Math.floor(state.wave / 3))) return;
 
-    // Prefer a rod that isn't already targeted by a crab
     const occupied = new Set(state.crabs.map((c) => c.rod));
     const candidates = state.rods
       .filter((r) => !occupied.has(r.index))
@@ -952,7 +1059,6 @@
       dir: fromTop ? 1 : -1,
       speed: 24 + Math.min(34, state.wave * 3.8),
       phase: Math.random() * Math.PI * 2,
-      hp: 1,
     });
   }
 
@@ -970,7 +1076,7 @@
     });
   }
 
-  // ---------- Hit Detection & Input ----------
+  // ---------- Input Handling ----------
   function clientToStage(clientX, clientY) {
     const rect = canvas.getBoundingClientRect();
     const px = clientX - rect.left;
@@ -995,31 +1101,24 @@
   }
 
   function getHoverTarget(sx, sy) {
-    // 1. Check pearls first (generous hitbox)
     for (const p of state.pearls) {
       if (Math.hypot(sx - p.x, sy - p.y) <= p.r + 18) {
         return { type: 'pearl', entityId: p.id, x: p.x, y: p.y, rod: findNearestRod(p.x) };
       }
     }
-
-    // 2. Check crabs (generous hitbox)
     for (const c of state.crabs) {
       if (Math.hypot(sx - c.x, sy - c.y) <= 28) {
         return { type: 'crab', entityId: c.id, x: c.x, y: c.y, rod: c.rod };
       }
     }
 
-    // 3. Check rods & beads
     const rodIdx = findNearestRod(sx);
     const rod = state.rods[rodIdx];
     if (!rod || Math.abs(sx - rod.x) > ROD_SPACING * 0.48) return null;
 
-    // Heaven 5-bead region
     if (sy >= HEAVEN_TOP - 28 && sy <= BEAM_Y + 4) {
       return { type: 'heaven', rod: rodIdx };
     }
-
-    // Earth 1-beads: find exact bead hit
     if (sy >= BEAM_BOTTOM - 4 && sy <= EARTH_BOTTOM + 24) {
       for (let i = 0; i < EARTH_COUNT; i++) {
         if (Math.abs(sy - rod.earthY[i]) <= BEAD_RY_EARTH + 5) {
@@ -1028,7 +1127,6 @@
       }
       return { type: 'rod_earth', rod: rodIdx };
     }
-
     return { type: 'rod_default', rod: rodIdx };
   }
 
@@ -1054,27 +1152,21 @@
       fireHarpoon({ type: 'pearl', entityId: hit.entityId, x: hit.x, y: hit.y, rod: hit.rod });
       return;
     }
-
     if (hit.type === 'crab') {
       fireHarpoon({ type: 'crab', entityId: hit.entityId, x: hit.x, y: hit.y, rod: hit.rod });
       return;
     }
-
     if (hit.type === 'heaven') {
       fireHarpoon({ type: 'heaven_toggle', rod: hit.rod });
       return;
     }
-
     if (hit.type === 'earth_bead') {
       const rod = state.rods[hit.rod];
       const idx = hit.index;
-      // Clicking a counted bead reels it (& any lower counted beads) back down;
-      // clicking an uncounted bead pushes it (& any higher uncounted beads) up!
       const newCount = idx < rod.earthActive ? idx : idx + 1;
       fireHarpoon({ type: 'earth_set', rod: hit.rod, index: idx, newCount });
       return;
     }
-
     fireHarpoon({ type: 'earth_up', rod: hit.rod });
   }
 
@@ -1133,12 +1225,7 @@
       return;
     }
 
-    if (state.phase === 'menu' && (key === ' ' || key === 'enter')) {
-      startNewGame(state.mode);
-      return;
-    }
-
-    if (state.phase === 'gameover' && (key === ' ' || key === 'enter')) {
+    if ((state.phase === 'menu' || state.phase === 'gameover') && (key === ' ' || key === 'enter')) {
       startNewGame(state.mode);
       return;
     }
@@ -1153,7 +1240,6 @@
       state.selectedRod = Math.min(NUM_RODS - 1, state.selectedRod + 1);
       AudioEngine.playTick(280 + state.selectedRod * 24);
     } else if (key === ' ' || key === 'enter') {
-      // Smart priority: if a crab is crawling on this rod, shoot it first!
       const crab = state.crabs.find((c) => c.rod === state.selectedRod);
       if (crab) {
         fireHarpoon({ type: 'crab', entityId: crab.id, x: crab.x, y: crab.y, rod: crab.rod });
@@ -1172,7 +1258,6 @@
     }
   });
 
-  // UI Buttons
   modeVoyageBtn.addEventListener('click', () => {
     state.mode = 'voyage';
     modeVoyageBtn.classList.add('active');
@@ -1199,7 +1284,7 @@
   retryBtn.addEventListener('click', () => startNewGame(state.mode));
   menuFromGoBtn.addEventListener('click', returnToMenu);
 
-  // ---------- Resize Handling ----------
+  // ---------- Resize ----------
   function resize() {
     const rect = canvas.getBoundingClientRect();
     view.cw = Math.max(320, rect.width || window.innerWidth);
@@ -1209,9 +1294,9 @@
     canvas.width = Math.round(view.cw * view.dpr);
     canvas.height = Math.round(view.ch * view.dpr);
 
-    const topSafe = view.cw < 720 ? 86 : 74;
-    const botSafe = view.cw < 720 ? 52 : 44;
-    const availW = view.cw - 24;
+    const topSafe = view.cw < 720 ? 90 : 76;
+    const botSafe = view.cw < 720 ? 54 : 44;
+    const availW = view.cw - 32;
     const availH = view.ch - topSafe - botSafe;
 
     view.scale = Math.min(availW / STAGE_W, availH / STAGE_H);
@@ -1220,36 +1305,61 @@
   }
   window.addEventListener('resize', resize);
 
-  // ---------- Update Loop ----------
+  // ---------- Update ----------
   function update(dt) {
     state.time += dt;
 
-    // Bubbles animate in every phase
-    for (const b of state.bubbles) {
-      b.y -= b.spd * dt;
-      if (b.y < -0.04) {
-        b.y = 1.04;
-        b.x = Math.random();
+    // Cloud drift
+    for (const c of state.clouds) {
+      c.x += c.spd * dt;
+      if (c.x > 1.24) c.x = -0.24;
+    }
+
+    // Wind ribbons
+    for (const w of state.windStreaks) {
+      w.x += w.spd * dt;
+      if (w.x > 1.22) {
+        w.x = -0.22;
+        w.y = 0.08 + Math.random() * 0.78;
       }
     }
 
-    // Decay screen shake & flash
+    // Sunlit pollen motes
+    for (const m of state.motes) {
+      m.x += m.vx * dt;
+      m.y += m.vy * dt + Math.sin(state.time * 1.6 + m.phase) * 0.004 * dt;
+      if (m.x > 1.05) m.x = -0.05;
+      if (m.y < -0.05) m.y = 1.05;
+    }
+
+    // Gliding Sky-Whales
+    for (const wh of state.whales) {
+      wh.x += wh.spd * wh.dir * dt;
+      if (wh.dir > 0 && wh.x > 1.28) wh.x = -0.28;
+      if (wh.dir < 0 && wh.x < -0.28) wh.x = 1.28;
+    }
+
+    // Shake, flash, recoil decay
     state.shakeMag = Math.max(0, state.shakeMag - dt * 28);
     state.flashAlpha = Math.max(0, state.flashAlpha - dt * 0.9);
     state.carriageRecoil = Math.max(0, state.carriageRecoil - dt * 52);
 
-    // Smoothly slide harpoon carriage under active rod
+    // Smooth harpoon winch carriage + rotating rail wheels
+    state.prevCarriageX = state.carriageX;
     const targetCX = ROD_XS[state.selectedRod];
-    const k = 1 - Math.exp(-20 * dt);
-    state.carriageX = lerp(state.carriageX, targetCX, k);
+    state.carriageX = lerp(state.carriageX, targetCX, 1 - Math.exp(-20 * dt));
+    const dxCarriage = state.carriageX - state.prevCarriageX;
+    state.wheelAngle += dxCarriage * 0.09;
 
-    // Update bead spring physics (always smooth, even on menu/wave_clear)
+    // Spin overhead winch pulleys gently in wind, faster when harpoon active!
+    state.winchAngle += (state.harpoon ? (state.harpoon.phase === 'extend' ? 14 : -13) : 0.45) * dt;
+
+    // Bead springs
     for (const rod of state.rods) {
       rod.lockFlash = Math.max(0, rod.lockFlash - dt * 1.9);
       rod.jamFlash = Math.max(0, rod.jamFlash - dt * 2.2);
       if (rod.locked) rod.lockTime += dt;
 
-      // Heaven bead spring
       const hGoal = heavenRestY(rod.heavenActive);
       const hForce = (hGoal - rod.heavenY) * 280;
       rod.heavenVel = (rod.heavenVel + hForce * dt) * Math.exp(-15 * dt);
@@ -1260,7 +1370,6 @@
       }
       rod.heavenSquash = Math.max(0, rod.heavenSquash - dt * 2.2);
 
-      // Earth bead springs
       for (let i = 0; i < EARTH_COUNT; i++) {
         const goal = earthRestY(i, i < rod.earthActive);
         const force = (goal - rod.earthY[i]) * 310;
@@ -1274,7 +1383,7 @@
       }
     }
 
-    // Update particles, popups, rings
+    // Particles, popups, rings
     for (let i = state.particles.length - 1; i >= 0; i--) {
       const p = state.particles[i];
       p.life -= dt;
@@ -1320,13 +1429,11 @@
 
     if (state.phase !== 'playing') return;
 
-    // Hitstop micro-freeze for crisp tactile impact
     if (state.hitstop > 0) {
       state.hitstop -= dt;
       return;
     }
 
-    // Combo & Overdrive timers
     if (state.combo > 0) {
       state.comboTimer -= dt;
       if (state.comboTimer <= 0) {
@@ -1338,7 +1445,6 @@
       state.overdriveTimer = Math.max(0, state.overdriveTimer - dt);
     }
 
-    // Tide countdown
     state.tideTime -= dt;
     if (state.tideTime <= 7 && state.tideTime > 0) {
       const sec = Math.ceil(state.tideTime);
@@ -1355,37 +1461,30 @@
         state.lives--;
         state.combo = 0;
         state.shakeMag = 11;
-        state.flashAlpha = 0.28;
-        state.flashColor = '#ff6b52';
+        state.flashAlpha = 0.25;
+        state.flashColor = '#ff7d5e';
         AudioEngine.playBumpError();
         if (state.lives <= 0) {
-          triggerGameOver('TIDE OVERRUN');
+          triggerGameOver('WINDS SHIFTED');
         } else {
           state.tideTime = state.tideMax;
           state.lastDangerTick = 0;
-          spawnPopup(STAGE_W * 0.5, BEAM_Y - 24, 'HULL BREACHED · TIDE RESET!', '#ff9b82', 20);
+          spawnPopup(STAGE_W * 0.5, BEAM_Y - 24, 'RIVET LOST · WIND RESET!', '#ff9b82', 20);
         }
       }
       updateHUD();
       return;
     }
 
-    // Update Harpoon projectile (with live tracking for moving crabs/pearls)
     if (state.harpoon) {
       const hp = state.harpoon;
       if (hp.phase === 'extend') {
         if (hp.type === 'pearl') {
           const liveP = state.pearls.find((p) => p.id === hp.entityId);
-          if (liveP) {
-            hp.targetX = liveP.x;
-            hp.targetY = liveP.y;
-          }
+          if (liveP) { hp.targetX = liveP.x; hp.targetY = liveP.y; }
         } else if (hp.type === 'crab') {
           const liveC = state.crabs.find((c) => c.id === hp.entityId);
-          if (liveC) {
-            hp.targetX = liveC.x;
-            hp.targetY = liveC.y;
-          }
+          if (liveC) { hp.targetX = liveC.x; hp.targetY = liveC.y; }
         }
         const dx = hp.targetX - hp.x;
         const dy = hp.targetY - hp.y;
@@ -1416,7 +1515,6 @@
       }
     }
 
-    // Spawn & update Barnacle Crabs (Voyage wave 2+)
     if (state.mode === 'voyage' && state.wave >= 2) {
       state.spawnCrabTimer -= dt;
       if (state.spawnCrabTimer <= 0) {
@@ -1427,26 +1525,18 @@
 
     for (let i = state.crabs.length - 1; i >= 0; i--) {
       const c = state.crabs[i];
-      c.phase += dt * 7.5;
+      c.phase += dt * 7.8;
       c.y += c.dir * c.speed * dt;
 
       const beamTarget = BEAM_Y + BEAM_H * 0.5;
       if ((c.dir === 1 && c.y >= beamTarget) || (c.dir === -1 && c.y <= beamTarget)) {
-        // Crab jams the reckoning bar!
         const rod = state.rods[c.rod];
         if (rod) {
           rod.jamFlash = 1.0;
-          if (rod.locked) {
-            rod.locked = false;
-          }
-          // Nudge one bead loose!
-          if (rod.earthActive > 0) {
-            rod.earthActive--;
-          } else if (rod.heavenActive) {
-            rod.heavenActive = false;
-          } else {
-            rod.earthActive = Math.min(EARTH_COUNT, rod.earthActive + 1);
-          }
+          if (rod.locked) rod.locked = false;
+          if (rod.earthActive > 0) rod.earthActive--;
+          else if (rod.heavenActive) rod.heavenActive = false;
+          else rod.earthActive = Math.min(EARTH_COUNT, rod.earthActive + 1);
           state.combo = 0;
           state.waveMistakes++;
           state.shakeMag = Math.max(state.shakeMag, 8);
@@ -1459,7 +1549,6 @@
       }
     }
 
-    // Spawn & update Golden Nautilus Pearls
     state.spawnPearlTimer -= dt;
     if (state.spawnPearlTimer <= 0) {
       spawnPearl();
@@ -1479,278 +1568,1044 @@
     updateHUD();
   }
 
-  // ---------- Rendering ----------
-  function drawBackground() {
+  // ========================================================================
+  // RENDERING: ELEVATED SKY-WHALE HARBOUR & WOODEN ABACUS
+  // ========================================================================
+
+  function drawSkyAndAtmosphere() {
     const { cw, ch } = view;
 
-    // Deep sunlit pelagic gradient
-    const bg = ctx.createLinearGradient(0, 0, cw * 0.4, ch);
-    bg.addColorStop(0, '#18637a');
-    bg.addColorStop(0.35, '#0e4155');
-    bg.addColorStop(0.75, '#082836');
-    bg.addColorStop(1, '#051923');
-    ctx.fillStyle = bg;
+    // 1. Golden-hour atmospheric sky gradient
+    const sky = ctx.createLinearGradient(0, 0, 0, ch);
+    sky.addColorStop(0, PAL.skyZenith);
+    sky.addColorStop(0.32, PAL.skyUpper);
+    sky.addColorStop(0.62, PAL.skyMid);
+    sky.addColorStop(0.84, PAL.skyMist);
+    sky.addColorStop(1, PAL.skyGold);
+    ctx.fillStyle = sky;
     ctx.fillRect(0, 0, cw, ch);
 
-    // Subtle shifting sunbeams from top-left
+    // 2. Warm top-left directional sun halo
+    const sunX = cw * 0.14;
+    const sunY = ch * 0.14;
+    const sunHalo = ctx.createRadialGradient(sunX, sunY, 10, sunX, sunY, Math.max(cw, ch) * 0.56);
+    sunHalo.addColorStop(0, 'rgba(255, 246, 214, 0.72)');
+    sunHalo.addColorStop(0.16, 'rgba(255, 228, 168, 0.34)');
+    sunHalo.addColorStop(0.45, 'rgba(246, 216, 168, 0.1)');
+    sunHalo.addColorStop(1, 'rgba(246, 216, 168, 0)');
+    ctx.fillStyle = sunHalo;
+    ctx.fillRect(0, 0, cw, ch);
+
+    // Subtle crisp sun disc
+    ctx.beginPath();
+    ctx.arc(sunX, sunY, Math.min(cw, ch) * 0.042, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(255, 250, 232, 0.78)';
+    ctx.fill();
+
+    // 3. Soft diagonal sunlit god-rays
     ctx.save();
     for (let i = 0; i < 4; i++) {
-      const sway = Math.sin(state.time * 0.35 + i * 1.6) * 28;
-      const x0 = cw * (0.08 + i * 0.22) + sway;
-      const beamW = cw * (0.09 + (i % 2) * 0.04);
-      const grad = ctx.createLinearGradient(x0, 0, x0 + cw * 0.14, ch * 0.85);
-      grad.addColorStop(0, 'rgba(130, 238, 224, 0.11)');
-      grad.addColorStop(0.55, 'rgba(92, 200, 198, 0.04)');
-      grad.addColorStop(1, 'rgba(92, 200, 198, 0)');
-      ctx.fillStyle = grad;
+      const sway = Math.sin(state.time * 0.25 + i * 1.9) * 24;
+      const x0 = cw * (0.04 + i * 0.2) + sway;
+      const bw = cw * (0.07 + (i % 2) * 0.045);
+      const rg = ctx.createLinearGradient(x0, 0, x0 + cw * 0.24, ch * 0.9);
+      rg.addColorStop(0, 'rgba(255, 244, 210, 0.14)');
+      rg.addColorStop(0.55, 'rgba(255, 236, 194, 0.05)');
+      rg.addColorStop(1, 'rgba(255, 236, 194, 0)');
+      ctx.fillStyle = rg;
       ctx.beginPath();
       ctx.moveTo(x0, 0);
-      ctx.lineTo(x0 + beamW, 0);
-      ctx.lineTo(x0 + beamW + cw * 0.16, ch * 0.9);
-      ctx.lineTo(x0 + cw * 0.11, ch * 0.9);
+      ctx.lineTo(x0 + bw, 0);
+      ctx.lineTo(x0 + bw + cw * 0.28, ch);
+      ctx.lineTo(x0 + cw * 0.2, ch);
       ctx.closePath();
       ctx.fill();
     }
     ctx.restore();
 
-    // Soft caustic shimmer lines near upper lagoon
-    ctx.save();
-    ctx.strokeStyle = 'rgba(135, 244, 232, 0.08)';
-    ctx.lineWidth = 2;
-    for (let r = 0; r < 3; r++) {
-      ctx.beginPath();
-      const baseY = ch * (0.14 + r * 0.085);
-      for (let x = 0; x <= cw; x += 28) {
-        const y = baseY + Math.sin(x * 0.01 + state.time * (0.9 + r * 0.2) + r * 2) * 8;
-        if (x === 0) ctx.moveTo(x, y);
-        else ctx.lineTo(x, y);
-      }
-      ctx.stroke();
-    }
-    ctx.restore();
+    // 4. Far atmospheric cloud-harbour spires & floating mesas
+    drawDistantIslands(cw, ch);
 
-    // Diegetic rising waterline (reflects remaining Tide ratio in Voyage/Blitz!)
-    const ratio = state.phase === 'menu' ? 0.88 : clamp(state.tideTime / Math.max(1, state.tideMax), 0, 1);
-    const tideLevel = ch * lerp(0.8, 0.94, ratio);
-    ctx.save();
-    ctx.beginPath();
-    ctx.moveTo(0, ch);
-    for (let x = 0; x <= cw; x += 20) {
-      const wave =
-        Math.sin(x * 0.014 + state.time * 2.1) * 5.5 +
-        Math.cos(x * 0.029 - state.time * 1.4) * 2.5;
-      ctx.lineTo(x, tideLevel + wave);
-    }
-    ctx.lineTo(cw, ch);
-    ctx.closePath();
-    const wGrad = ctx.createLinearGradient(0, tideLevel, 0, ch);
-    wGrad.addColorStop(0, ratio < 0.25 ? 'rgba(220, 96, 68, 0.22)' : 'rgba(65, 198, 189, 0.2)');
-    wGrad.addColorStop(1, 'rgba(3, 15, 22, 0.5)');
-    ctx.fillStyle = wGrad;
-    ctx.fill();
-    ctx.strokeStyle = ratio < 0.25 ? 'rgba(255, 160, 120, 0.45)' : 'rgba(155, 248, 238, 0.32)';
-    ctx.lineWidth = 2;
-    ctx.stroke();
-    ctx.restore();
+    // 5. Far cloud layer
+    drawCloudLayer(0, cw, ch);
 
-    // Rising ambient bubbles
-    for (const b of state.bubbles) {
-      const bx = b.x * cw + Math.sin(state.time * 1.4 + b.wobble) * 10;
-      const by = b.y * ch;
+    // 6. Distant calf Sky-Whale
+    drawSkyWhale(state.whales[0], cw, ch);
+
+    // 7. Mid cloud layer
+    drawCloudLayer(1, cw, ch);
+
+    // 8. Grand Harbour Sky-Whale with mooring harness & pennant!
+    drawSkyWhale(state.whales[1], cw, ch);
+
+    // 9. Flowing ambient wind ribbons across the sky
+    drawWindStreaks(cw, ch);
+
+    // 10. Sunlit pollen motes
+    for (const m of state.motes) {
+      const mx = m.x * cw;
+      const my = m.y * ch + Math.sin(state.time * 1.4 + m.phase) * 8;
       ctx.beginPath();
-      ctx.arc(bx, by, b.r, 0, Math.PI * 2);
-      ctx.fillStyle = `rgba(170, 248, 242, ${b.alpha})`;
+      ctx.arc(mx, my, m.r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(255, 246, 214, ${m.alpha})`;
       ctx.fill();
-      ctx.strokeStyle = `rgba(225, 255, 252, ${b.alpha * 1.2})`;
-      ctx.lineWidth = 0.8;
-      ctx.stroke();
     }
 
-    // Overdrive warm golden vignette
+    // 11. Subtle gold overdrive aura
     if (state.overdriveTimer > 0) {
-      const pulse = 0.14 + Math.sin(state.time * 8) * 0.04;
-      const vGrad = ctx.createRadialGradient(cw * 0.5, ch * 0.5, ch * 0.28, cw * 0.5, ch * 0.5, cw * 0.65);
-      vGrad.addColorStop(0, 'rgba(255, 210, 100, 0)');
-      vGrad.addColorStop(1, `rgba(255, 196, 78, ${pulse})`);
-      ctx.fillStyle = vGrad;
+      const pulse = 0.12 + Math.sin(state.time * 8) * 0.04;
+      const vg = ctx.createRadialGradient(cw * 0.5, ch * 0.5, ch * 0.25, cw * 0.5, ch * 0.5, cw * 0.65);
+      vg.addColorStop(0, 'rgba(255, 224, 128, 0)');
+      vg.addColorStop(1, `rgba(255, 200, 82, ${pulse})`);
+      ctx.fillStyle = vg;
       ctx.fillRect(0, 0, cw, ch);
     }
   }
 
-  function roundRectPath(x, y, w, h, r) {
-    const rr = Math.min(r, w * 0.5, h * 0.5);
+  function drawDistantIslands(cw, ch) {
+    const islands = [
+      { x: 0.08, y: 0.56, w: 96, h: 42, tower: true },
+      { x: 0.22, y: 0.44, w: 62, h: 28, tower: false },
+      { x: 0.78, y: 0.42, w: 72, h: 30, tower: true },
+      { x: 0.91, y: 0.58, w: 112, h: 46, tower: true },
+    ];
+    ctx.save();
+    for (let i = 0; i < islands.length; i++) {
+      const isl = islands[i];
+      const bob = Math.sin(state.time * 0.5 + i * 1.7) * 5;
+      const ix = isl.x * cw;
+      const iy = isl.y * ch + bob;
+
+      // Misty rock underside
+      const rg = ctx.createLinearGradient(ix, iy, ix, iy + isl.h);
+      rg.addColorStop(0, 'rgba(98, 130, 158, 0.5)');
+      rg.addColorStop(1, 'rgba(166, 198, 218, 0.25)');
+      ctx.fillStyle = rg;
+      ctx.beginPath();
+      ctx.moveTo(ix - isl.w * 0.5, iy);
+      ctx.lineTo(ix + isl.w * 0.5, iy);
+      ctx.lineTo(ix + isl.w * 0.26, iy + isl.h * 0.65);
+      ctx.lineTo(ix + isl.w * 0.04, iy + isl.h);
+      ctx.lineTo(ix - isl.w * 0.24, iy + isl.h * 0.6);
+      ctx.closePath();
+      ctx.fill();
+
+      // Sunlit flat dock crest
+      ctx.fillStyle = 'rgba(236, 224, 200, 0.52)';
+      ctx.fillRect(ix - isl.w * 0.5, iy - 4, isl.w, 6);
+
+      // Faint lighthouse / windmill spire silhouette
+      if (isl.tower) {
+        ctx.fillStyle = 'rgba(116, 138, 160, 0.46)';
+        ctx.fillRect(ix - 6, iy - 34, 12, 30);
+        ctx.beginPath();
+        ctx.moveTo(ix - 9, iy - 34);
+        ctx.lineTo(ix, iy - 47);
+        ctx.lineTo(ix + 9, iy - 34);
+        ctx.closePath();
+        ctx.fill();
+        // Tiny warm harbour beacon
+        ctx.fillStyle = 'rgba(255, 225, 148, 0.68)';
+        ctx.beginPath();
+        ctx.arc(ix, iy - 30, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+
+    // Faint suspended cable linking far-left islands
+    ctx.strokeStyle = 'rgba(110, 142, 168, 0.28)';
+    ctx.lineWidth = 1.2;
     ctx.beginPath();
-    ctx.moveTo(x + rr, y);
-    ctx.arcTo(x + w, y, x + w, y + h, rr);
-    ctx.arcTo(x + w, y + h, x, y + h, rr);
-    ctx.arcTo(x, y + h, x, y, rr);
-    ctx.arcTo(x, y, x + w, y, rr);
-    ctx.closePath();
+    ctx.moveTo(0.08 * cw + 38, 0.56 * ch - 6);
+    ctx.quadraticCurveTo(0.15 * cw, 0.53 * ch + 18, 0.22 * cw - 24, 0.44 * ch - 2);
+    ctx.moveTo(0.78 * cw + 30, 0.42 * ch - 2);
+    ctx.quadraticCurveTo(0.84 * cw, 0.53 * ch + 22, 0.91 * cw - 42, 0.58 * ch - 6);
+    ctx.stroke();
+    ctx.restore();
   }
 
-  function drawAbacusFrame() {
-    // Support rope lashings rising off top of frame
+  function drawCloudLayer(layer, cw, ch) {
+    for (const c of state.clouds) {
+      if (c.layer !== layer) continue;
+      const cx = c.x * cw;
+      const cy = c.y * ch;
+
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      const fillTop =
+        layer === 0 ? 'rgba(248, 242, 232, 0.46)' :
+        layer === 1 ? 'rgba(255, 247, 230, 0.72)' :
+                      'rgba(255, 244, 222, 0.58)';
+      const fillBot =
+        layer === 0 ? 'rgba(176, 206, 224, 0.3)' :
+        layer === 1 ? 'rgba(182, 204, 224, 0.54)' :
+                      'rgba(232, 206, 178, 0.44)';
+
+      // Soft underside shadow lobes
+      ctx.fillStyle = fillBot;
+      for (const l of c.lobes) {
+        ctx.beginPath();
+        ctx.arc(l.ox, l.oy + 10, l.r * 0.96, 0, Math.PI * 2);
+        ctx.fill();
+      }
+
+      // Sunlit puff crests
+      ctx.fillStyle = fillTop;
+      for (const l of c.lobes) {
+        ctx.beginPath();
+        ctx.arc(l.ox - 3, l.oy, l.r, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+  }
+
+  function drawSkyWhale(wh, cw, ch) {
+    const x = wh.x * cw;
+    const y = wh.y * ch + Math.sin(state.time * 0.8 + wh.phase) * (wh.depth === 0 ? 10 : 18);
+    const s = wh.scale * Math.min(1.15, cw / 1150);
+    const fluke = Math.sin(state.time * 1.45 + wh.phase) * 14;
+    const finSwing = Math.sin(state.time * 1.15 + wh.phase) * 0.08;
+
     ctx.save();
-    ctx.strokeStyle = '#7e5d38';
-    ctx.lineWidth = 7;
+    ctx.translate(x, y);
+    ctx.scale(wh.dir * s, s);
+    ctx.globalAlpha = wh.depth === 0 ? 0.42 : 0.78;
+
+    // Gentle vapor mist puffs drifting from blowhole
+    const puffPhase = (state.time * 0.55 + wh.phase) % 1;
+    ctx.save();
+    ctx.fillStyle = `rgba(255, 250, 240, ${(1 - puffPhase) * 0.52})`;
     ctx.beginPath();
-    ctx.moveTo(FRAME_X + 54, FRAME_Y);
-    ctx.lineTo(FRAME_X + 54, -90);
-    ctx.moveTo(FRAME_X + FRAME_W - 54, FRAME_Y);
-    ctx.lineTo(FRAME_X + FRAME_W - 54, -90);
+    ctx.arc(46 - puffPhase * 34, -46 - puffPhase * 38, 7 + puffPhase * 18, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(36 - puffPhase * 48, -42 - puffPhase * 28, 5 + puffPhase * 12, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+
+    // Rear tail fluke
+    ctx.fillStyle = wh.depth === 0 ? '#678ead' : '#3e6282';
+    ctx.beginPath();
+    ctx.moveTo(-110, -4);
+    ctx.quadraticCurveTo(-152, -32 + fluke, -184, -22 + fluke * 1.3);
+    ctx.quadraticCurveTo(-154, 4 + fluke * 0.6, -166, 26 + fluke * 1.1);
+    ctx.quadraticCurveTo(-136, 12, -108, 12);
+    ctx.closePath();
+    ctx.fill();
+
+    // Main sculpted sky-whale silhouette
+    const bodyGrad = ctx.createLinearGradient(0, -56, 0, 48);
+    if (wh.depth === 0) {
+      bodyGrad.addColorStop(0, '#9fc0d8');
+      bodyGrad.addColorStop(0.6, '#7198b8');
+      bodyGrad.addColorStop(1, '#dce7ec');
+    } else {
+      bodyGrad.addColorStop(0, '#5a82a3');
+      bodyGrad.addColorStop(0.5, '#3b5f80');
+      bodyGrad.addColorStop(0.84, '#d9d3c3');
+      bodyGrad.addColorStop(1, '#f3e7ce');
+    }
+    ctx.fillStyle = bodyGrad;
+    ctx.beginPath();
+    ctx.moveTo(118, 6);
+    ctx.bezierCurveTo(116, -42, 40, -60, -34, -36);
+    ctx.bezierCurveTo(-78, -22, -104, -10, -124, 0);
+    ctx.bezierCurveTo(-102, 16, -68, 28, -22, 34);
+    ctx.bezierCurveTo(36, 44, 108, 36, 118, 6);
+    ctx.closePath();
+    ctx.fill();
+
+    // Warm golden sunlit back rim highlight
+    ctx.strokeStyle = 'rgba(255, 240, 200, 0.58)';
+    ctx.lineWidth = 3;
+    ctx.beginPath();
+    ctx.moveTo(106, -14);
+    ctx.bezierCurveTo(72, -46, 12, -52, -48, -32);
     ctx.stroke();
-    ctx.strokeStyle = 'rgba(235, 198, 132, 0.35)';
-    ctx.lineWidth = 1.5;
-    ctx.setLineDash([7, 7]);
+
+    // Belly pleated grooves
+    ctx.strokeStyle = 'rgba(56, 78, 98, 0.28)';
+    ctx.lineWidth = 1.6;
+    for (let g = 0; g < 4; g++) {
+      ctx.beginPath();
+      ctx.moveTo(96 - g * 6, 16 + g * 4.5);
+      ctx.quadraticCurveTo(42, 26 + g * 5, -14 + g * 4, 24 + g * 3);
+      ctx.stroke();
+    }
+
+    // Harbour mooring harness, lantern & trailing pennant on grand whale!
+    if (wh.harness) {
+      ctx.strokeStyle = '#6c421e';
+      ctx.lineWidth = 4.5;
+      ctx.beginPath();
+      ctx.moveTo(32, -42);
+      ctx.quadraticCurveTo(22, 0, 34, 34);
+      ctx.moveTo(-18, -38);
+      ctx.quadraticCurveTo(-24, -2, -14, 30);
+      ctx.stroke();
+
+      // Brass dorsal saddle & harbor beacon
+      ctx.fillStyle = '#c8923e';
+      roundRectPath(-14, -48, 42, 10, 4);
+      ctx.fill();
+      ctx.fillStyle = '#ffe694';
+      ctx.beginPath();
+      ctx.arc(8, -54, 4.5, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Fluttering crimson/gold pennant ribbon
+      const wave = Math.sin(state.time * 4.2 + wh.phase) * 9;
+      ctx.strokeStyle = '#d96b45';
+      ctx.lineWidth = 3.5;
+      ctx.beginPath();
+      ctx.moveTo(-14, -44);
+      ctx.quadraticCurveTo(-48, -48 + wave * 0.5, -78, -34 + wave);
+      ctx.stroke();
+    }
+
+    // Eye
+    ctx.fillStyle = '#1b2b3a';
+    ctx.beginPath();
+    ctx.arc(76, 2, 3.6, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(255, 246, 224, 0.72)';
+    ctx.beginPath();
+    ctx.arc(77.2, 0.8, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Sweeping side pectoral fin
+    ctx.save();
+    ctx.translate(28, 22);
+    ctx.rotate(finSwing);
+    ctx.fillStyle = wh.depth === 0 ? '#678ead' : '#335370';
+    ctx.beginPath();
+    ctx.moveTo(0, 0);
+    ctx.quadraticCurveTo(-18, 22, -52, 42);
+    ctx.quadraticCurveTo(-10, 32, 16, 10);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+
+    ctx.restore();
+  }
+
+  function drawWindStreaks(cw, ch) {
+    ctx.save();
+    ctx.lineCap = 'round';
+    for (const w of state.windStreaks) {
+      const x = w.x * cw;
+      const y = w.y * ch;
+      const grad = ctx.createLinearGradient(x - w.len, y, x, y);
+      grad.addColorStop(0, 'rgba(255, 250, 236, 0)');
+      grad.addColorStop(0.5, `rgba(255, 250, 236, ${w.alpha})`);
+      grad.addColorStop(1, 'rgba(255, 250, 236, 0)');
+      ctx.strokeStyle = grad;
+      ctx.lineWidth = w.width;
+      ctx.beginPath();
+      ctx.moveTo(x - w.len, y + Math.sin(state.time * 2.2 + w.phase) * w.amp);
+      ctx.quadraticCurveTo(
+        x - w.len * 0.5,
+        y - Math.cos(state.time * 2.2 + w.phase) * w.amp,
+        x,
+        y + Math.sin(state.time * 2.2 + w.phase + 1.4) * w.amp * 0.6
+      );
+      ctx.stroke();
+    }
+    ctx.restore();
+  }
+
+  // ---------- Elevated Floating Harbour Docks, Bridges & Ledges ----------
+  function drawLantern(x, y, scale = 1) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.scale(scale, scale);
+
+    // Warm halo
+    const glow = ctx.createRadialGradient(0, 4, 2, 0, 4, 24);
+    glow.addColorStop(0, 'rgba(255, 224, 126, 0.72)');
+    glow.addColorStop(1, 'rgba(255, 200, 96, 0)');
+    ctx.fillStyle = glow;
+    ctx.beginPath();
+    ctx.arc(0, 4, 24, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Brass hood & glass
+    ctx.fillStyle = '#4c2c16';
+    ctx.fillRect(-5, -5, 10, 3);
+    ctx.fillStyle = '#ffe292';
+    roundRectPath(-4.5, -2, 9, 10, 3);
+    ctx.fill();
+    ctx.strokeStyle = '#6e4516';
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.fillStyle = '#4c2c16';
+    ctx.fillRect(-5, 8, 10, 2.5);
+    ctx.restore();
+  }
+
+  function drawGuardRail(x1, x2, deckY, hasLanterns = false) {
+    const postH = 22;
+    const steps = Math.max(2, Math.round((x2 - x1) / 28));
+    ctx.save();
+
+    // Posts
+    ctx.fillStyle = '#4d2b16';
+    for (let i = 0; i <= steps; i++) {
+      const px = lerp(x1, x2, i / steps);
+      ctx.fillRect(px - 2.5, deckY - postH, 5, postH);
+      // Brass cap ball
+      ctx.fillStyle = '#e5be70';
+      ctx.beginPath();
+      ctx.arc(px, deckY - postH - 1.5, 2.6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = '#4d2b16';
+    }
+
+    // Top & mid timber rails
+    ctx.fillStyle = '#784624';
+    ctx.fillRect(x1 - 2, deckY - postH + 2, x2 - x1 + 4, 4);
+    ctx.fillStyle = '#5c3318';
+    ctx.fillRect(x1, deckY - postH * 0.48, x2 - x1, 3);
+
+    // Warm sunlit rail highlight
+    ctx.fillStyle = 'rgba(255, 226, 178, 0.32)';
+    ctx.fillRect(x1 - 2, deckY - postH + 2, x2 - x1 + 4, 1.4);
+
+    if (hasLanterns) {
+      drawLantern(x1 + 2, deckY - postH - 8, 0.72);
+      drawLantern(x2 - 2, deckY - postH - 8, 0.72);
+    }
+    ctx.restore();
+  }
+
+  function drawFloatingRockIsland(cx, topY, w, h) {
+    ctx.save();
+    // Mossy stone spire underside
+    const sg = ctx.createLinearGradient(cx, topY, cx, topY + h);
+    sg.addColorStop(0, '#6a7d8a');
+    sg.addColorStop(0.45, '#4c5e6c');
+    sg.addColorStop(1, '#2f3d4b');
+    ctx.fillStyle = sg;
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.48, topY);
+    ctx.lineTo(cx + w * 0.48, topY);
+    ctx.lineTo(cx + w * 0.36, topY + h * 0.48);
+    ctx.lineTo(cx + w * 0.14, topY + h * 0.85);
+    ctx.lineTo(cx - w * 0.04, topY + h);
+    ctx.lineTo(cx - w * 0.28, topY + h * 0.72);
+    ctx.lineTo(cx - w * 0.42, topY + h * 0.38);
+    ctx.closePath();
+    ctx.fill();
+
+    // Sunlit stone ridge bevel
+    ctx.fillStyle = 'rgba(255, 232, 188, 0.22)';
+    ctx.beginPath();
+    ctx.moveTo(cx - w * 0.48, topY);
+    ctx.lineTo(cx - w * 0.08, topY);
+    ctx.lineTo(cx - w * 0.22, topY + h * 0.56);
+    ctx.lineTo(cx - w * 0.42, topY + h * 0.38);
+    ctx.closePath();
+    ctx.fill();
+
+    // Glowing sky-buoy crystal nestled beneath rock
+    ctx.fillStyle = '#8ef0e2';
+    ctx.beginPath();
+    ctx.moveTo(cx - 4, topY + h - 8);
+    ctx.lineTo(cx + 8, topY + h + 6);
+    ctx.lineTo(cx - 2, topY + h + 20);
+    ctx.lineTo(cx - 12, topY + h + 5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = 'rgba(142, 240, 226, 0.28)';
+    ctx.beginPath();
+    ctx.arc(cx - 2, topY + h + 6, 18, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Soft grass-moss lip under timber planks
+    ctx.fillStyle = '#537b5f';
+    roundRectPath(cx - w * 0.5, topY - 4, w, 9, 4);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawWoodenDeck(x, y, w, h) {
+    ctx.save();
+    const wg = ctx.createLinearGradient(0, y, 0, y + h);
+    wg.addColorStop(0, '#8d552b');
+    wg.addColorStop(0.5, '#62371a');
+    wg.addColorStop(1, '#391e0c');
+    ctx.fillStyle = wg;
+    roundRectPath(x, y, w, h, 4);
+    ctx.fill();
+
+    // Plank seam notches
+    ctx.strokeStyle = 'rgba(30, 14, 6, 0.45)';
+    ctx.lineWidth = 1.2;
+    for (let px = x + 16; px < x + w - 8; px += 18) {
+      ctx.beginPath();
+      ctx.moveTo(px, y + 1);
+      ctx.lineTo(px, y + h - 1);
+      ctx.stroke();
+    }
+
+    // Top sunlit timber edge
+    ctx.fillStyle = 'rgba(255, 228, 174, 0.42)';
+    ctx.fillRect(x + 2, y + 1, w - 4, 2);
+    ctx.restore();
+  }
+
+  function drawHarbourFlag(x, y, len, color, phaseOffset = 0) {
+    const wave = Math.sin(state.time * 5.2 + phaseOffset) * 6;
+    const wave2 = Math.cos(state.time * 4.4 + phaseOffset) * 4;
+    ctx.save();
+    ctx.fillStyle = color;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + len * 0.5, y - 4 + wave * 0.5, x + len, y + 3 + wave);
+    ctx.lineTo(x + len * 0.78, y + 9 + wave2);
+    ctx.lineTo(x + len, y + 15 + wave);
+    ctx.quadraticCurveTo(x + len * 0.5, y + 12 + wave * 0.4, x, y + 14);
+    ctx.closePath();
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawAnemometer(x, y) {
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.rotate(state.time * 3.8);
+    ctx.strokeStyle = '#d49d46';
+    ctx.lineWidth = 2;
+    for (let i = 0; i < 4; i++) {
+      ctx.rotate(Math.PI * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(0, 0);
+      ctx.lineTo(14, 0);
+      ctx.stroke();
+      ctx.fillStyle = '#fae5ab';
+      ctx.beginPath();
+      ctx.arc(15, 0, 3.5, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawSuspendedBridge(x1, y1, x2, y2, sag = 24) {
+    ctx.save();
+    // Main sagging suspension rope
+    ctx.strokeStyle = '#6f4c2b';
+    ctx.lineWidth = 3.2;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo((x1 + x2) * 0.5, (y1 + y2) * 0.5 + sag, x2, y2);
+    ctx.stroke();
+
+    // Upper handrail cable
+    ctx.strokeStyle = '#9c7243';
+    ctx.lineWidth = 1.8;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1 - 14);
+    ctx.quadraticCurveTo((x1 + x2) * 0.5, (y1 + y2) * 0.5 + sag - 12, x2, y2 - 14);
+    ctx.stroke();
+
+    // Vertical droppers & small timber planks
+    const planks = 7;
+    for (let i = 1; i < planks; i++) {
+      const t = i / planks;
+      const omt = 1 - t;
+      const mx = (x1 + x2) * 0.5;
+      const my = (y1 + y2) * 0.5 + sag;
+      const px = omt * omt * x1 + 2 * omt * t * mx + t * t * x2;
+      const py = omt * omt * y1 + 2 * omt * t * my + t * t * y2;
+
+      ctx.strokeStyle = 'rgba(130, 96, 58, 0.72)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(px, py - 13);
+      ctx.lineTo(px, py + 2);
+      ctx.stroke();
+
+      ctx.fillStyle = '#754423';
+      ctx.fillRect(px - 6, py - 1, 12, 4);
+    }
+    ctx.restore();
+  }
+
+  function drawBuntingLine(x1, y1, x2, y2, sag = 22) {
+    const colors = ['#e57c58', '#f5cb6e', '#58b7ad', '#f8eed9'];
+    ctx.save();
+    ctx.strokeStyle = 'rgba(92, 62, 34, 0.75)';
+    ctx.lineWidth = 1.4;
+    const mx = (x1 + x2) * 0.5;
+    const my = (y1 + y2) * 0.5 + sag;
+    ctx.beginPath();
+    ctx.moveTo(x1, y1);
+    ctx.quadraticCurveTo(mx, my, x2, y2);
+    ctx.stroke();
+
+    const flags = 8;
+    for (let i = 1; i < flags; i++) {
+      const t = i / flags;
+      const omt = 1 - t;
+      const px = omt * omt * x1 + 2 * omt * t * mx + t * t * x2;
+      const py = omt * omt * y1 + 2 * omt * t * my + t * t * y2;
+      const flutter = Math.sin(state.time * 5 + i * 0.9) * 3;
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.beginPath();
+      ctx.moveTo(px - 6, py);
+      ctx.lineTo(px + 6, py);
+      ctx.lineTo(px + flutter, py + 13);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawFloatingCloudDocks() {
+    const bobL = Math.sin(state.time * 0.9) * 6;
+    const bobR = Math.sin(state.time * 0.8 + 1.8) * 6;
+    const bobSubL = Math.sin(state.time * 1.1 + 0.7) * 5;
+    const bobSubR = Math.sin(state.time * 1.05 + 2.9) * 5;
+
+    // Coordinates positioned symmetrically around the wooden abacus frame
+    const leftDockX = FRAME_X - 186;
+    const leftDockY = FRAME_Y + 98 + bobL;
+    const rightDockX = FRAME_X + FRAME_W + 46;
+    const rightDockY = FRAME_Y + 86 + bobR;
+
+    const subLeftX = FRAME_X - 240;
+    const subLeftY = FRAME_Y + 268 + bobSubL;
+    const subRightX = FRAME_X + FRAME_W + 102;
+    const subRightY = FRAME_Y + 276 + bobSubR;
+
+    // --- Far mooring pulley points on top corners of wooden abacus ---
+    const abTopL = { x: FRAME_X - 12, y: FRAME_Y - 12 };
+    const abTopR = { x: FRAME_X + FRAME_W + 12, y: FRAME_Y - 12 };
+
+    // --- Suspended wooden catwalks connecting outer sub-docks to upper docks ---
+    drawSuspendedBridge(subLeftX + 108, subLeftY + 2, leftDockX + 38, leftDockY + 6, 30);
+    drawSuspendedBridge(rightDockX + 112, rightDockY + 8, subRightX + 14, subRightY + 4, 28);
+
+    // --- Bunting festival pennant lines strung to the abacus frame ---
+    drawBuntingLine(leftDockX + 68, leftDockY - 58, abTopL.x - 10, abTopL.y + 8, 22);
+    drawBuntingLine(abTopR.x + 10, abTopR.y + 8, rightDockX + 76, rightDockY - 62, 24);
+
+    // --- Heavy winch mooring cables physically tying docks to the abacus ---
+    ctx.save();
+    ctx.strokeStyle = '#4e351e';
+    ctx.lineWidth = 3.6;
+    ctx.beginPath();
+    ctx.moveTo(leftDockX + 126, leftDockY + 4);
+    ctx.quadraticCurveTo(FRAME_X - 42, leftDockY + 26, abTopL.x, abTopL.y + 24);
+    ctx.moveTo(rightDockX + 12, rightDockY + 4);
+    ctx.quadraticCurveTo(FRAME_X + FRAME_W + 44, rightDockY + 28, abTopR.x, abTopR.y + 24);
+    ctx.stroke();
+
+    // Sunlit hemp cable highlight thread
+    ctx.strokeStyle = 'rgba(246, 214, 152, 0.42)';
+    ctx.lineWidth = 1.1;
+    ctx.setLineDash([6, 6]);
     ctx.stroke();
     ctx.setLineDash([]);
     ctx.restore();
 
-    // Inner recessed pelagic slate backing
+    // --- LEFT MAIN FLOATING DOCK (Guarded deck + anemometer lighthouse gantry) ---
+    drawFloatingRockIsland(leftDockX + 68, leftDockY + 12, 132, 68);
+    drawWoodenDeck(leftDockX, leftDockY, 138, 12);
+    // Unguarded projecting loading finger facing the abacus!
+    drawWoodenDeck(leftDockX + 126, leftDockY + 4, 34, 7);
+    // Guarded rear ledge with wooden balusters & warm lanterns
+    drawGuardRail(leftDockX + 6, leftDockX + 94, leftDockY, true);
+
+    // Timber gantry tower
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
-    ctx.shadowBlur = 32;
+    ctx.fillStyle = '#5a3219';
+    ctx.fillRect(leftDockX + 26, leftDockY - 76, 8, 76);
+    ctx.fillRect(leftDockX + 64, leftDockY - 76, 8, 76);
+    ctx.fillStyle = '#7c4824';
+    ctx.fillRect(leftDockX + 20, leftDockY - 62, 58, 7);
+    ctx.fillRect(leftDockX + 16, leftDockY - 82, 66, 9);
+    // Flag pole & waving harbour pennant
+    ctx.fillStyle = '#3f2210';
+    ctx.fillRect(leftDockX + 47, leftDockY - 122, 4, 42);
+    drawHarbourFlag(leftDockX + 51, leftDockY - 120, 32, '#df6d47', 0.3);
+    drawAnemometer(leftDockX + 22, leftDockY - 94);
+    ctx.restore();
+
+    // --- RIGHT MAIN FLOATING DOCK (Cargo crane, crates & guarded balcony) ---
+    drawFloatingRockIsland(rightDockX + 74, rightDockY + 12, 136, 72);
+    drawWoodenDeck(rightDockX, rightDockY, 144, 12);
+    // Unguarded overhanging hoist ledge facing the abacus!
+    drawWoodenDeck(rightDockX - 24, rightDockY + 4, 36, 7);
+    // Guarded outer railing
+    drawGuardRail(rightDockX + 48, rightDockX + 136, rightDockY, true);
+
+    // Cargo crates & tally barrel
+    ctx.fillStyle = '#8b5629';
+    ctx.fillRect(rightDockX + 92, rightDockY - 22, 22, 22);
+    ctx.strokeStyle = '#3d210e';
+    ctx.lineWidth = 1.6;
+    ctx.strokeRect(rightDockX + 92, rightDockY - 22, 22, 22);
+    ctx.fillStyle = '#6e401d';
+    ctx.fillRect(rightDockX + 68, rightDockY - 15, 20, 15);
+    ctx.strokeRect(rightDockX + 68, rightDockY - 15, 20, 15);
+
+    // Hoist crane boom
+    ctx.save();
+    ctx.fillStyle = '#573118';
+    ctx.fillRect(rightDockX + 58, rightDockY - 82, 9, 82);
+    ctx.strokeStyle = '#7c4824';
+    ctx.lineWidth = 7;
+    ctx.beginPath();
+    ctx.moveTo(rightDockX + 62, rightDockY - 72);
+    ctx.lineTo(rightDockX + 10, rightDockY - 94);
+    ctx.stroke();
+    // Swinging suspended cargo sling beneath unguarded ledge!
+    const swing = Math.sin(state.time * 1.6) * 7;
+    ctx.strokeStyle = '#4e351e';
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.moveTo(rightDockX + 12, rightDockY - 92);
+    ctx.lineTo(rightDockX + 12 + swing, rightDockY - 34);
+    ctx.stroke();
+    drawLantern(rightDockX + 12 + swing, rightDockY - 34, 0.8);
+    drawHarbourFlag(rightDockX + 67, rightDockY - 84, 28, '#4cb2a7', 2.1);
+    ctx.restore();
+
+    // --- LOWER-LEFT UNGUARDED MOORING PIER (exposed cliff finger) ---
+    drawFloatingRockIsland(subLeftX + 54, subLeftY + 11, 108, 52);
+    drawWoodenDeck(subLeftX, subLeftY, 114, 11);
+    // Single brass mooring bollard (clearly unguarded dock!)
+    ctx.fillStyle = '#c9933c';
+    roundRectPath(subLeftX + 18, subLeftY - 11, 9, 11, 3);
+    ctx.fill();
+    drawLantern(subLeftX + 96, subLeftY - 16, 0.65);
+
+    // --- LOWER-RIGHT GUARDED OBSERVATION LEDGE ---
+    drawFloatingRockIsland(subRightX + 56, subRightY + 11, 112, 54);
+    drawWoodenDeck(subRightX, subRightY, 118, 11);
+    drawGuardRail(subRightX + 10, subRightX + 108, subRightY, false);
+    drawLantern(subRightX + 16, subRightY - 30, 0.68);
+
+    // --- Suspended Harbour Tokens drifting gently around docks ---
+    for (const tk of state.ambientTokens) {
+      const tx = tk.side === 'left' ? FRAME_X + tk.ox : FRAME_X + FRAME_W + tk.ox;
+      const ty = tk.oy + Math.sin(state.time * 2.1 + tk.phase) * 9;
+      ctx.save();
+      ctx.translate(tx, ty);
+      const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
+      aura.addColorStop(0, 'rgba(255, 232, 148, 0.58)');
+      aura.addColorStop(1, 'rgba(255, 232, 148, 0)');
+      ctx.fillStyle = aura;
+      ctx.beginPath();
+      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.fill();
+
+      if (tk.kind === 'diamond') {
+        ctx.rotate(Math.sin(state.time * 1.4 + tk.phase) * 0.16);
+        ctx.fillStyle = '#fae1a2';
+        ctx.strokeStyle = '#99641e';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, -13);
+        ctx.lineTo(11, 0);
+        ctx.lineTo(0, 13);
+        ctx.lineTo(-11, 0);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      } else {
+        ctx.fillStyle = '#f5d27e';
+        ctx.strokeStyle = '#8b5719';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.fillStyle = '#47260b';
+      ctx.font = '800 10px Georgia, serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(tk.glyph, 0, 0.5);
+      ctx.restore();
+    }
+  }
+
+  function drawPulleyWheel(cx, cy, r, angle) {
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.rotate(angle);
+
+    // Outer brass grooved rim
+    ctx.beginPath();
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    const pg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 1, 0, 0, r);
+    pg.addColorStop(0, '#fff2c2');
+    pg.addColorStop(0.6, '#c89038');
+    pg.addColorStop(1, '#6a4012');
+    ctx.fillStyle = pg;
+    ctx.fill();
+    ctx.strokeStyle = '#472909';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Inner spokes
+    ctx.strokeStyle = '#3d2208';
+    ctx.lineWidth = 2.2;
+    for (let s = 0; s < 4; s++) {
+      ctx.rotate(Math.PI * 0.5);
+      ctx.beginPath();
+      ctx.moveTo(-r + 4, 0);
+      ctx.lineTo(r - 4, 0);
+      ctx.stroke();
+    }
+
+    // Center pin
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+    ctx.fillStyle = '#fff0c0';
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawWoodenAbacusFrame() {
+    // Upper harbour suspension cables & corner winch drums
+    ctx.save();
+    ctx.strokeStyle = '#563920';
+    ctx.lineWidth = 6;
+    ctx.beginPath();
+    ctx.moveTo(FRAME_X + 26, FRAME_Y - 10);
+    ctx.lineTo(FRAME_X + 26, -120);
+    ctx.moveTo(FRAME_X + FRAME_W - 26, FRAME_Y - 10);
+    ctx.lineTo(FRAME_X + FRAME_W - 26, -120);
+    ctx.stroke();
+    ctx.restore();
+
+    // Heavy timber anchor chains hanging below the bridge into clouds
+    ctx.save();
+    ctx.strokeStyle = 'rgba(72, 52, 34, 0.72)';
+    ctx.lineWidth = 4;
+    ctx.setLineDash([7, 5]);
+    ctx.beginPath();
+    ctx.moveTo(FRAME_X + 42, RAIL_Y + 24);
+    ctx.lineTo(FRAME_X + 34, RAIL_Y + 140);
+    ctx.moveTo(FRAME_X + FRAME_W - 42, RAIL_Y + 24);
+    ctx.lineTo(FRAME_X + FRAME_W - 34, RAIL_Y + 140);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    // Drop shadow beneath wooden abacus frame
+    ctx.save();
+    ctx.shadowColor = 'rgba(20, 32, 48, 0.48)';
+    ctx.shadowBlur = 34;
     ctx.shadowOffsetY = 18;
-    roundRectPath(FRAME_X - 18, FRAME_Y - 18, FRAME_W + 36, FRAME_H + 36, 22);
-    const woodOuter = ctx.createLinearGradient(0, FRAME_Y - 18, 0, FRAME_Y + FRAME_H + 18);
-    woodOuter.addColorStop(0, '#723e1f');
-    woodOuter.addColorStop(0.5, '#4c2611');
-    woodOuter.addColorStop(1, '#2b1408');
-    ctx.fillStyle = woodOuter;
+    roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
+    const outerWood = ctx.createLinearGradient(0, FRAME_Y - 20, 0, FRAME_Y + FRAME_H + 20);
+    outerWood.addColorStop(0, PAL.cedarHi);
+    outerWood.addColorStop(0.28, PAL.cedarMid);
+    outerWood.addColorStop(0.75, PAL.walnutMid);
+    outerWood.addColorStop(1, PAL.walnutDark);
+    ctx.fillStyle = outerWood;
     ctx.fill();
     ctx.restore();
 
-    // Brass rim trim
-    roundRectPath(FRAME_X - 18, FRAME_Y - 18, FRAME_W + 36, FRAME_H + 36, 22);
-    ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffe696' : '#c99642';
+    // Subtle hand-carved wood grain streaks along top/bottom timber rails
+    ctx.save();
+    ctx.beginPath();
+    roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
+    ctx.clip();
+    ctx.strokeStyle = 'rgba(30, 14, 6, 0.22)';
+    ctx.lineWidth = 1.4;
+    for (const g of state.woodGrain) {
+      const gy = FRAME_Y - 18 + g.offset * (FRAME_H + 36);
+      ctx.globalAlpha = g.alpha;
+      ctx.beginPath();
+      ctx.moveTo(FRAME_X - 20, gy);
+      ctx.quadraticCurveTo(FRAME_X + FRAME_W * 0.5, gy + g.wave, FRAME_X + FRAME_W + 20, gy);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Sunlit bevel & brass frame trim
+    roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
+    ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffeb9e' : '#dca852';
     ctx.lineWidth = 3;
     ctx.stroke();
 
-    // Inner abyssal teak-glass cavity
+    // Inner warm slate-navy chalk recess for crisp puzzle readability
     roundRectPath(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 12);
     const cavity = ctx.createLinearGradient(0, FRAME_Y, 0, FRAME_Y + FRAME_H);
-    cavity.addColorStop(0, 'rgba(11, 39, 52, 0.92)');
-    cavity.addColorStop(0.35, 'rgba(8, 29, 40, 0.9)');
-    cavity.addColorStop(1, 'rgba(6, 22, 31, 0.94)');
+    cavity.addColorStop(0, 'rgba(31, 46, 62, 0.94)');
+    cavity.addColorStop(0.5, 'rgba(23, 35, 49, 0.94)');
+    cavity.addColorStop(1, 'rgba(18, 28, 40, 0.96)');
     ctx.fillStyle = cavity;
     ctx.fill();
-    ctx.strokeStyle = 'rgba(0, 0, 0, 0.65)';
-    ctx.lineWidth = 3;
+
+    // Subtle numerical ledger hairlines inside backing
+    ctx.save();
+    ctx.strokeStyle = 'rgba(248, 232, 198, 0.06)';
+    ctx.lineWidth = 1;
+    for (let y = FRAME_Y + 40; y < FRAME_Y + FRAME_H - 12; y += 38) {
+      ctx.beginPath();
+      ctx.moveTo(FRAME_X + 10, y);
+      ctx.lineTo(FRAME_X + FRAME_W - 10, y);
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    ctx.strokeStyle = 'rgba(12, 8, 5, 0.72)';
+    ctx.lineWidth = 3.2;
+    roundRectPath(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 12);
     ctx.stroke();
 
-    // Corner brass rivets
+    // Side brass corner gussets with rivets
     const corners = [
-      [FRAME_X - 4, FRAME_Y - 4],
-      [FRAME_X + FRAME_W + 4, FRAME_Y - 4],
-      [FRAME_X - 4, FRAME_Y + FRAME_H + 4],
-      [FRAME_X + FRAME_W + 4, FRAME_Y + FRAME_H + 4],
+      [FRAME_X - 5, FRAME_Y - 5],
+      [FRAME_X + FRAME_W + 5, FRAME_Y - 5],
+      [FRAME_X - 5, FRAME_Y + FRAME_H + 5],
+      [FRAME_X + FRAME_W + 5, FRAME_Y + FRAME_H + 5],
     ];
     for (const [cx, cy] of corners) {
       ctx.beginPath();
-      ctx.arc(cx, cy, 7, 0, Math.PI * 2);
-      const rg = ctx.createRadialGradient(cx - 2, cy - 2, 1, cx, cy, 7);
-      rg.addColorStop(0, '#fff0c0');
+      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+      const rg = ctx.createRadialGradient(cx - 2, cy - 2, 1, cx, cy, 8);
+      rg.addColorStop(0, '#fff3c4');
       rg.addColorStop(0.55, '#c9933c');
-      rg.addColorStop(1, '#6b4214');
+      rg.addColorStop(1, '#683f12');
       ctx.fillStyle = rg;
       ctx.fill();
     }
 
-    // Active rod luminous guide column
+    // Active column spotlight
     const activeRod = state.rods[state.selectedRod];
     if (activeRod && state.phase === 'playing') {
       const gx = activeRod.x;
-      const colGrad = ctx.createLinearGradient(gx - 46, 0, gx + 46, 0);
-      colGrad.addColorStop(0, 'rgba(110, 240, 220, 0)');
-      colGrad.addColorStop(0.5, state.overdriveTimer > 0 ? 'rgba(255, 222, 118, 0.14)' : 'rgba(110, 240, 220, 0.1)');
-      colGrad.addColorStop(1, 'rgba(110, 240, 220, 0)');
-      ctx.fillStyle = colGrad;
-      ctx.fillRect(gx - 46, FRAME_Y + 2, 92, FRAME_H - 4);
+      const cg = ctx.createLinearGradient(gx - 48, 0, gx + 48, 0);
+      cg.addColorStop(0, 'rgba(255, 232, 174, 0)');
+      cg.addColorStop(0.5, state.overdriveTimer > 0 ? 'rgba(255, 224, 122, 0.16)' : 'rgba(255, 232, 174, 0.1)');
+      cg.addColorStop(1, 'rgba(255, 232, 174, 0)');
+      ctx.fillStyle = cg;
+      ctx.fillRect(gx - 48, FRAME_Y + 2, 96, FRAME_H - 4);
     }
 
-    // Vertical brass rods
+    // Dual spinning corner winch pulley wheels!
+    drawPulleyWheel(FRAME_X - 18, FRAME_Y - 16, 15, state.winchAngle);
+    drawPulleyWheel(FRAME_X + FRAME_W + 18, FRAME_Y - 16, 15, -state.winchAngle);
+
+    // Numerical Columns: vertical wooden/brass rods + tension winch wires + footer numerals
     for (let i = 0; i < NUM_RODS; i++) {
       const rx = ROD_XS[i];
       const rod = state.rods[i];
       const isActive = i === state.selectedRod && state.phase === 'playing';
 
+      // Faint winch tension cables flanking each wooden rod
+      ctx.strokeStyle = 'rgba(235, 204, 146, 0.18)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(rx - 14, FRAME_Y + 2);
+      ctx.lineTo(rx - 14, FRAME_Y + FRAME_H - 2);
+      ctx.moveTo(rx + 14, FRAME_Y + 2);
+      ctx.lineTo(rx + 14, FRAME_Y + FRAME_H - 2);
+      ctx.stroke();
+
+      // Main carved hardwood/brass rod
       const rGrad = ctx.createLinearGradient(rx - 6, 0, rx + 6, 0);
       if (rod.locked) {
-        rGrad.addColorStop(0, '#3a8c72');
-        rGrad.addColorStop(0.45, '#b6ffe2');
-        rGrad.addColorStop(1, '#225e4b');
+        rGrad.addColorStop(0, '#2d7c64');
+        rGrad.addColorStop(0.45, '#b8ffe3');
+        rGrad.addColorStop(1, '#1d5342');
       } else if (isActive) {
-        rGrad.addColorStop(0, '#9e7029');
-        rGrad.addColorStop(0.45, '#fff0c2');
+        rGrad.addColorStop(0, '#a06f28');
+        rGrad.addColorStop(0.45, '#fff0c4');
         rGrad.addColorStop(1, '#6d4714');
       } else {
-        rGrad.addColorStop(0, '#6e4a1b');
-        rGrad.addColorStop(0.45, '#e8c274');
-        rGrad.addColorStop(1, '#543510');
+        rGrad.addColorStop(0, '#6a411a');
+        rGrad.addColorStop(0.45, '#dfb86c');
+        rGrad.addColorStop(1, '#4c2c10');
       }
       ctx.fillStyle = rGrad;
       ctx.fillRect(rx - 5, FRAME_Y + 1, 10, FRAME_H - 2);
 
-      // Jam flash glow
+      // Jam flash warning wash
       if (rod.jamFlash > 0) {
         ctx.fillStyle = `rgba(255, 92, 68, ${rod.jamFlash * 0.28})`;
         ctx.fillRect(rx - 44, FRAME_Y + 2, 88, FRAME_H - 4);
       }
+
+      // Small column footer brass numeral plaque (`I` .. `V`)
+      ctx.fillStyle = isActive ? '#fce5ab' : 'rgba(248, 232, 198, 0.72)';
+      ctx.font = '700 11px Georgia, "Palatino Linotype", serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`COL ${ROMAN_COLS[i]}`, rx, FRAME_Y + FRAME_H + 11);
+
+      // Small top winch guide bracket on inner frame rail
+      ctx.fillStyle = '#c8923d';
+      roundRectPath(rx - 9, FRAME_Y - 5, 18, 9, 3);
+      ctx.fill();
     }
 
-    // Horizontal Golden Reckoning Bar
+    // Carved Mahogany & Brass Reckoning Beam
     ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.55)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
     ctx.shadowBlur = 10;
     ctx.shadowOffsetY = 4;
     const beamGrad = ctx.createLinearGradient(0, BEAM_Y, 0, BEAM_BOTTOM);
-    beamGrad.addColorStop(0, '#f7dd9d');
-    beamGrad.addColorStop(0.28, '#c8923c');
-    beamGrad.addColorStop(0.72, '#734416');
-    beamGrad.addColorStop(1, '#3d2009');
+    beamGrad.addColorStop(0, '#f4d998');
+    beamGrad.addColorStop(0.24, '#c28a38');
+    beamGrad.addColorStop(0.76, '#6e4016');
+    beamGrad.addColorStop(1, '#3b1e0a');
     ctx.fillStyle = beamGrad;
-    ctx.fillRect(FRAME_X - 6, BEAM_Y, FRAME_W + 12, BEAM_H);
+    ctx.fillRect(FRAME_X - 8, BEAM_Y, FRAME_W + 16, BEAM_H);
     ctx.restore();
 
-    ctx.strokeStyle = 'rgba(255, 238, 188, 0.52)';
+    ctx.strokeStyle = 'rgba(255, 240, 196, 0.56)';
     ctx.lineWidth = 1.4;
     ctx.beginPath();
-    ctx.moveTo(FRAME_X - 4, BEAM_Y + 1.5);
-    ctx.lineTo(FRAME_X + FRAME_W + 4, BEAM_Y + 1.5);
+    ctx.moveTo(FRAME_X - 6, BEAM_Y + 1.5);
+    ctx.lineTo(FRAME_X + FRAME_W + 6, BEAM_Y + 1.5);
     ctx.stroke();
 
-    // Brass center reckoning dot indicators & live count badges per rod
+    // Crisp numerical tally window inside beam for every column
     for (let i = 0; i < NUM_RODS; i++) {
       const rod = state.rods[i];
       const val = rodValue(rod);
       const isMatch = val === rod.target;
-
-      // Recessed counter badge centered on reckoning bar
-      const bw = 42;
+      const bw = 44;
       const bh = 22;
-      roundRectPath(rod.x - bw * 0.5, BEAM_Y + 3, bw, bh, 11);
+
+      roundRectPath(rod.x - bw * 0.5, BEAM_Y + 4, bw, bh, 11);
       ctx.fillStyle = rod.locked
         ? '#145947'
         : isMatch
-        ? '#1c6b53'
+        ? '#1d6f55'
         : val > rod.target
-        ? '#69251b'
-        : '#18242b';
+        ? '#72261b'
+        : '#182430';
       ctx.fill();
       ctx.strokeStyle = rod.locked
-        ? '#7effcf'
+        ? '#86ffd1'
         : val > rod.target
-        ? '#ff8e70'
+        ? '#ff9375'
         : '#e8c474';
-      ctx.lineWidth = 1.8;
+      ctx.lineWidth = 1.9;
       ctx.stroke();
 
-      ctx.fillStyle = rod.locked ? '#d9fff0' : val > rod.target ? '#ffc3b3' : '#fff3d4';
-      ctx.font = '800 13px "Segoe UI", system-ui, sans-serif';
+      ctx.fillStyle = rod.locked ? '#e3fff4' : val > rod.target ? '#ffc9ba' : '#fff5de';
+      ctx.font = '800 13.5px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(String(val), rod.x, BEAM_Y + 14.5);
+      ctx.fillText(String(val), rod.x, BEAM_Y + 15.5);
     }
+
+    // Timber Main Winch Bridge supporting the lower rail
+    drawWoodenDeck(FRAME_X - 36, RAIL_Y + 5, FRAME_W + 72, 16);
+    drawGuardRail(FRAME_X - 34, FRAME_X + 6, RAIL_Y + 5, true);
+    drawGuardRail(FRAME_X + FRAME_W - 6, FRAME_X + FRAME_W + 34, RAIL_Y + 5, true);
   }
 
   function drawMedallions() {
@@ -1762,34 +2617,32 @@
       const isSelected = i === state.selectedRod && state.phase === 'playing';
       const r = isSelected ? 27 : 25;
 
-      // Mounting neck connecting medallion to frame
+      // Brass neck pedestal joining frame
       ctx.fillStyle = '#996b27';
       ctx.fillRect(mx - 6, my + 12, 12, FRAME_Y - my - 10);
 
-      // Surge / lock halo
       if (isSurge) {
         const pulse = 0.5 + 0.3 * Math.sin(state.time * 7);
         ctx.beginPath();
         ctx.arc(mx, my, r + 9, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255, 224, 110, ${pulse * 0.42})`;
+        ctx.fillStyle = `rgba(255, 224, 110, ${pulse * 0.45})`;
         ctx.fill();
       } else if (rod.lockFlash > 0) {
         ctx.beginPath();
         ctx.arc(mx, my, r + 10 * (1 - rod.lockFlash * 0.3), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(98, 255, 198, ${rod.lockFlash * 0.5})`;
+        ctx.fillStyle = `rgba(104, 255, 200, ${rod.lockFlash * 0.5})`;
         ctx.fill();
       }
 
-      // Outer brass bezel
       ctx.save();
-      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowColor = 'rgba(20, 28, 40, 0.45)';
       ctx.shadowBlur = 10;
       ctx.shadowOffsetY = 4;
       ctx.beginPath();
       ctx.arc(mx, my, r, 0, Math.PI * 2);
       const bezel = ctx.createRadialGradient(mx - 7, my - 8, 3, mx, my, r);
       if (rod.locked) {
-        bezel.addColorStop(0, '#9dffd8');
+        bezel.addColorStop(0, '#a6ffdc');
         bezel.addColorStop(0.55, '#2fa880');
         bezel.addColorStop(1, '#14523d');
       } else if (isSurge) {
@@ -1797,7 +2650,7 @@
         bezel.addColorStop(0.55, '#f0b843');
         bezel.addColorStop(1, '#8c5612');
       } else {
-        bezel.addColorStop(0, '#fff0c4');
+        bezel.addColorStop(0, '#fff2c8');
         bezel.addColorStop(0.55, '#c9933c');
         bezel.addColorStop(1, '#6b4114');
       }
@@ -1805,17 +2658,16 @@
       ctx.fill();
       ctx.restore();
 
-      // Inner ivory dial
+      // Inner ivory parchment dial
       ctx.beginPath();
       ctx.arc(mx, my, r - 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = rod.locked ? '#104938' : '#f8eed9';
+      ctx.fillStyle = rod.locked ? '#114d3b' : PAL.parchment;
       ctx.fill();
 
-      // Target numeral or checkmark
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       if (rod.locked) {
-        ctx.strokeStyle = '#b9ffe2';
+        ctx.strokeStyle = '#c4ffe6';
         ctx.lineWidth = 3.6;
         ctx.lineCap = 'round';
         ctx.lineJoin = 'round';
@@ -1825,13 +2677,13 @@
         ctx.lineTo(mx + 9, my - 6);
         ctx.stroke();
       } else {
-        ctx.fillStyle = isSurge ? '#7a3d00' : '#2c1709';
+        ctx.fillStyle = isSurge ? '#7a3d00' : PAL.inkWarm;
         ctx.font = '800 22px Georgia, "Palatino Linotype", serif';
         ctx.fillText(String(rod.target), mx, my + 1);
       }
 
       if (isSurge) {
-        ctx.fillStyle = '#ffe994';
+        ctx.fillStyle = '#fff0a4';
         ctx.font = '900 10px "Segoe UI", system-ui, sans-serif';
         ctx.fillText('×2', mx, my - r - 8);
       }
@@ -1846,12 +2698,11 @@
     ctx.translate(x, y);
     ctx.scale(sx, sy);
 
-    // Subtle drop shadow
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
     ctx.shadowBlur = isActive ? 10 : 6;
     ctx.shadowOffsetY = 4;
 
-    // Classic beveled biconical Soroban bead silhouette
+    // Hand-turned biconical wooden Soroban bead
     ctx.beginPath();
     ctx.moveTo(-rx, 0);
     ctx.lineTo(-rx * 0.56, -ry);
@@ -1863,44 +2714,43 @@
 
     const grad = ctx.createLinearGradient(0, -ry, 0, ry);
     if (isLocked) {
-      grad.addColorStop(0, kind === 'heaven' ? '#fff2b8' : '#b7ffe4');
-      grad.addColorStop(0.45, kind === 'heaven' ? '#e6ad49' : '#3ac99d');
+      grad.addColorStop(0, kind === 'heaven' ? '#fff3be' : '#baffe5');
+      grad.addColorStop(0.45, kind === 'heaven' ? '#e8b04d' : '#3ac99d');
       grad.addColorStop(1, kind === 'heaven' ? '#8c5a18' : '#16634d');
     } else if (kind === 'heaven') {
-      grad.addColorStop(0, isActive ? '#ffe29c' : '#f7ba6d');
-      grad.addColorStop(0.45, isActive ? '#ef9234' : '#c96f24');
-      grad.addColorStop(1, isActive ? '#9c450d' : '#73350d');
+      grad.addColorStop(0, isActive ? '#ffe4a2' : '#f7be72');
+      grad.addColorStop(0.48, isActive ? '#eb8f34' : '#c86c22');
+      grad.addColorStop(1, isActive ? '#96400a' : '#6e320b');
     } else {
-      grad.addColorStop(0, isActive ? '#8ef5e4' : '#53cfc0');
-      grad.addColorStop(0.45, isActive ? '#2cbda9' : '#218c81');
+      grad.addColorStop(0, isActive ? '#96f7e8' : '#58d1c2');
+      grad.addColorStop(0.48, isActive ? '#2ebca8' : '#238a80');
       grad.addColorStop(1, isActive ? '#126960' : '#0f4c49');
     }
     ctx.fillStyle = grad;
     ctx.fill();
-
     ctx.shadowColor = 'transparent';
 
-    // Crisp facet rim
+    // Facet rim
     ctx.strokeStyle = isHovered
-      ? '#fff7d4'
+      ? '#fff9dc'
       : isActive
-      ? 'rgba(255, 245, 210, 0.72)'
-      : 'rgba(255, 245, 210, 0.34)';
+      ? 'rgba(255, 245, 214, 0.78)'
+      : 'rgba(255, 245, 214, 0.34)';
     ctx.lineWidth = isHovered ? 2.6 : 1.5;
     ctx.stroke();
 
-    // Horizontal ridge sheen
+    // Turned lacquer ridge highlight
     ctx.beginPath();
     ctx.moveTo(-rx * 0.74, -ry * 0.14);
     ctx.lineTo(rx * 0.74, -ry * 0.14);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.28)';
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
     ctx.lineWidth = 1.6;
     ctx.stroke();
 
-    // Carved numeral
-    ctx.fillStyle = isActive ? '#fffdf5' : 'rgba(255, 250, 238, 0.85)';
+    // Crisp inlaid numeral
+    ctx.fillStyle = isActive ? '#fffdf5' : 'rgba(255, 250, 238, 0.88)';
     ctx.font = kind === 'heaven'
-      ? '900 16px "Segoe UI", system-ui, sans-serif'
+      ? '900 16px Georgia, "Palatino Linotype", serif'
       : '800 13px "Segoe UI", system-ui, sans-serif';
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
@@ -1917,7 +2767,6 @@
         state.hoverTarget.type === 'heaven' &&
         state.hoverTarget.rod === i;
 
-      // Heaven 5-bead
       drawSorobanBead(
         rod.x,
         rod.heavenY,
@@ -1930,7 +2779,6 @@
         rod.heavenSquash
       );
 
-      // Earth 1-beads
       for (let b = 0; b < EARTH_COUNT; b++) {
         const isActive = b < rod.earthActive;
         const hovEarth =
@@ -1953,7 +2801,6 @@
       }
     }
 
-    // First-time diegetic nudge cue on the first unsolved rod (fades after first match!)
     if (state.phase === 'playing' && state.tutorialHintActive) {
       const r = state.rods.find((rd) => !rd.locked);
       if (r) {
@@ -1978,12 +2825,12 @@
   }
 
   function drawCrabsAndPearls() {
-    // Golden Nautilus Pearls
+    // Floating Amber Wind-Tokens (+5s)
     for (const p of state.pearls) {
       ctx.save();
       ctx.translate(p.x, p.y);
       const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, p.r + 16);
-      glow.addColorStop(0, 'rgba(255, 240, 165, 0.72)');
+      glow.addColorStop(0, 'rgba(255, 240, 165, 0.78)');
       glow.addColorStop(1, 'rgba(255, 240, 165, 0)');
       ctx.fillStyle = glow;
       ctx.beginPath();
@@ -2010,7 +2857,7 @@
       ctx.restore();
     }
 
-    // Clockwork Barnacle Crabs
+    // Copper Clockwork Sky-Beetles (hazards crawling winch cables)
     for (const c of state.crabs) {
       ctx.save();
       ctx.translate(c.x, c.y);
@@ -2018,10 +2865,9 @@
       const wiggle = Math.sin(c.phase) * 0.14;
       ctx.rotate(wiggle);
 
-      // Telegraph danger line toward reckoning bar
       ctx.save();
       ctx.rotate(-wiggle);
-      ctx.strokeStyle = 'rgba(255, 110, 82, 0.42)';
+      ctx.strokeStyle = 'rgba(255, 110, 82, 0.45)';
       ctx.lineWidth = 2;
       ctx.setLineDash([5, 5]);
       ctx.beginPath();
@@ -2031,59 +2877,59 @@
       ctx.setLineDash([]);
       ctx.restore();
 
-      // Crab legs
-      ctx.strokeStyle = '#c43b2a';
-      ctx.lineWidth = 3.2;
-      ctx.lineCap = 'round';
-      for (const side of [-1, 1]) {
-        for (let l = -1; l <= 1; l++) {
-          const swing = Math.sin(c.phase + l * 1.4) * 4;
-          ctx.beginPath();
-          ctx.moveTo(side * 12, l * 5);
-          ctx.lineTo(side * 24, l * 8 + swing);
-          ctx.stroke();
-        }
-      }
+      // Fluttering brass clockwork wings
+      const wingFlap = Math.sin(state.time * 28 + c.id) * 0.25;
+      ctx.fillStyle = 'rgba(255, 240, 198, 0.65)';
+      ctx.save();
+      ctx.rotate(-0.4 + wingFlap);
+      ctx.beginPath();
+      ctx.ellipse(-18, -2, 11, 5, -0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      ctx.save();
+      ctx.rotate(0.4 - wingFlap);
+      ctx.beginPath();
+      ctx.ellipse(18, -2, 11, 5, 0.3, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
 
-      // Armored shell
+      // Copper armored carapace
       const cg = ctx.createRadialGradient(-4, -5, 2, 0, 0, 17);
-      cg.addColorStop(0, '#ff9878');
-      cg.addColorStop(0.55, '#d94832');
+      cg.addColorStop(0, '#ff9c7d');
+      cg.addColorStop(0.55, '#d64c33');
       cg.addColorStop(1, '#751c12');
       ctx.fillStyle = cg;
       ctx.beginPath();
-      ctx.ellipse(0, 0, 17, 13, 0, 0, Math.PI * 2);
+      ctx.ellipse(0, 0, 16, 13, 0, 0, Math.PI * 2);
       ctx.fill();
       ctx.strokeStyle = '#ffd5a8';
       ctx.lineWidth = 1.6;
       ctx.stroke();
 
-      // Glowing brass eyes
       ctx.fillStyle = '#fff5b8';
       ctx.beginPath();
-      ctx.arc(-5, -3 * -c.dir, 2.6, 0, Math.PI * 2);
-      ctx.arc(5, -3 * -c.dir, 2.6, 0, Math.PI * 2);
+      ctx.arc(-5, -3 * -c.dir, 2.5, 0, Math.PI * 2);
+      ctx.arc(5, -3 * -c.dir, 2.5, 0, Math.PI * 2);
       ctx.fill();
       ctx.restore();
     }
   }
 
   function drawHarpoonAndRail() {
-    // Bottom mahogany track rail
-    const railW = FRAME_W + 24;
-    const railX = FRAME_X - 12;
-    roundRectPath(railX, RAIL_Y - 6, railW, 12, 6);
-    const rg = ctx.createLinearGradient(0, RAIL_Y - 6, 0, RAIL_Y + 6);
-    rg.addColorStop(0, '#d8aa58');
-    rg.addColorStop(0.5, '#7a4d1a');
-    rg.addColorStop(1, '#3d2109');
+    // Brass track rail atop the wooden winch bridge
+    const railW = FRAME_W + 26;
+    const railX = FRAME_X - 13;
+    roundRectPath(railX, RAIL_Y - 5, railW, 10, 5);
+    const rg = ctx.createLinearGradient(0, RAIL_Y - 5, 0, RAIL_Y + 5);
+    rg.addColorStop(0, '#f2d492');
+    rg.addColorStop(0.5, '#8c5c1e');
+    rg.addColorStop(1, '#44250b');
     ctx.fillStyle = rg;
     ctx.fill();
 
-    // Brass detent stops beneath each rod
     for (let i = 0; i < NUM_RODS; i++) {
       ctx.beginPath();
-      ctx.arc(ROD_XS[i], RAIL_Y, 5, 0, Math.PI * 2);
+      ctx.arc(ROD_XS[i], RAIL_Y, 4.8, 0, Math.PI * 2);
       ctx.fillStyle = i === state.selectedRod ? '#fff2bd' : '#a87830';
       ctx.fill();
     }
@@ -2095,7 +2941,7 @@
     const aimAngle = Math.atan2(aimTargetY - (cy - 24), aimTargetX - cx) + Math.PI * 0.5;
     const barrelAngle = state.harpoon ? aimAngle * 0.65 : 0;
 
-    // Tethered rope line when harpoon is airborne
+    // Live braided winch cable & barbed brass harpoon head
     if (state.harpoon) {
       const hp = state.harpoon;
       ctx.save();
@@ -2104,11 +2950,10 @@
       const midX = (cx + hp.x) * 0.5 + (hp.phase === 'retract' ? Math.sin(state.time * 45) * 9 : 0);
       const midY = (cy - 22 + hp.y) * 0.5;
       ctx.quadraticCurveTo(midX, midY, hp.x, hp.y);
-      ctx.strokeStyle = hp.isOverdrive ? '#ffe585' : '#e8d0a0';
+      ctx.strokeStyle = hp.isOverdrive ? '#ffe88a' : '#ecd4a4';
       ctx.lineWidth = hp.isOverdrive ? 3.5 : 2.6;
       ctx.stroke();
 
-      // Barbed brass harpoon head
       const hAng = Math.atan2(hp.y - (cy - 22), hp.x - cx) + Math.PI * 0.5;
       ctx.translate(hp.x, hp.y);
       ctx.rotate(hAng);
@@ -2129,31 +2974,35 @@
       ctx.restore();
     }
 
-    // Brass Harpoon Skiff / Winch Carriage
+    // Harpoon Winch Carriage Skiff
     ctx.save();
     ctx.translate(cx, cy);
 
-    // Base hull
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-    ctx.shadowBlur = 14;
-    ctx.shadowOffsetY = 6;
+    // Flanged spinning rail wheels
+    drawPulleyWheel(-22, 10, 8, state.wheelAngle);
+    drawPulleyWheel(22, 10, 8, state.wheelAngle);
+
+    // Carved mahogany winch deck
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 12;
+    ctx.shadowOffsetY = 5;
     ctx.beginPath();
     ctx.moveTo(-40, -6);
     ctx.lineTo(40, -6);
-    ctx.lineTo(30, 14);
-    ctx.lineTo(-30, 14);
+    ctx.lineTo(32, 11);
+    ctx.lineTo(-32, 11);
     ctx.closePath();
-    const hullGrad = ctx.createLinearGradient(0, -6, 0, 14);
-    hullGrad.addColorStop(0, '#78401e');
-    hullGrad.addColorStop(1, '#361a0a');
+    const hullGrad = ctx.createLinearGradient(0, -6, 0, 11);
+    hullGrad.addColorStop(0, '#854a24');
+    hullGrad.addColorStop(1, '#3b1d0c');
     ctx.fillStyle = hullGrad;
     ctx.fill();
-    ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffe994' : '#d6a44e';
+    ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffeb9a' : '#d8a64f';
     ctx.lineWidth = 2.2;
     ctx.stroke();
     ctx.shadowColor = 'transparent';
 
-    // Turret brass dome
+    // Brass swivel dome
     ctx.beginPath();
     ctx.arc(0, -6, 17, Math.PI, 0);
     const dome = ctx.createRadialGradient(-5, -15, 2, 0, -6, 18);
@@ -2163,7 +3012,7 @@
     ctx.fillStyle = dome;
     ctx.fill();
 
-    // Barrel + resting spearhead when loaded
+    // Launch rail & resting harpoon spear
     ctx.save();
     ctx.translate(0, -14);
     ctx.rotate(barrelAngle);
@@ -2188,10 +3037,10 @@
     }
     ctx.restore();
 
-    // Center winch coil jewel
+    // Winch drum jewel indicator
     ctx.beginPath();
     ctx.arc(0, -4, 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = state.overdriveTimer > 0 ? '#ffe680' : '#44e3cf';
+    ctx.fillStyle = state.overdriveTimer > 0 ? '#ffe680' : '#4ae3cf';
     ctx.fill();
     ctx.strokeStyle = '#fff5d4';
     ctx.lineWidth = 1.2;
@@ -2201,7 +3050,6 @@
   }
 
   function drawEffects() {
-    // Expanding brass rings
     for (const rg of state.rings) {
       const a = Math.max(0, rg.life / rg.maxLife);
       ctx.save();
@@ -2214,7 +3062,6 @@
       ctx.restore();
     }
 
-    // Spark particles
     for (const p of state.particles) {
       const a = clamp(p.life / p.maxLife, 0, 1);
       ctx.save();
@@ -2226,7 +3073,6 @@
       ctx.restore();
     }
 
-    // Floating score / status popups
     for (const pp of state.popups) {
       const a = clamp(pp.life / (pp.maxLife * 0.65), 0, 1);
       ctx.save();
@@ -2234,7 +3080,7 @@
       ctx.font = `900 ${pp.size}px "Segoe UI", system-ui, sans-serif`;
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.strokeStyle = 'rgba(10, 24, 32, 0.85)';
+      ctx.strokeStyle = 'rgba(26, 20, 14, 0.85)';
       ctx.lineWidth = 4;
       ctx.strokeText(pp.text, pp.x, pp.y);
       ctx.fillStyle = pp.color;
@@ -2247,9 +3093,9 @@
     ctx.save();
     ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
 
-    drawBackground();
+    // Atmospheric Sky-Whale Harbour background
+    drawSkyAndAtmosphere();
 
-    // Screen-shake offset
     const sx = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
     const sy = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
 
@@ -2257,7 +3103,11 @@
     ctx.translate(view.offsetX + sx, view.offsetY + sy);
     ctx.scale(view.scale, view.scale);
 
-    drawAbacusFrame();
+    // Elevated floating cloud docks, bridges, ledges, tokens & mooring cables
+    drawFloatingCloudDocks();
+
+    // Central carved wooden Abacus with winch pulleys & numerical columns
+    drawWoodenAbacusFrame();
     drawMedallions();
     drawBeads();
     drawCrabsAndPearls();
@@ -2266,7 +3116,9 @@
 
     ctx.restore();
 
-    // Subtle celebration / hit screen flash
+    // Foreground soft translucent cloud wisps sweeping lower edge
+    drawCloudLayer(2, view.cw, view.ch);
+
     if (state.flashAlpha > 0) {
       ctx.fillStyle = state.flashColor;
       ctx.globalAlpha = state.flashAlpha;
@@ -2290,7 +3142,7 @@
   }
 
   // ---------- Boot ----------
-  initBubbles();
+  initAtmosphere();
   updateMuteUI();
   state.best = loadBest('voyage');
   titleBestVal.textContent = state.best.toLocaleString();
