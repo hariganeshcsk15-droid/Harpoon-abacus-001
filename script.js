@@ -130,7 +130,7 @@
         if (AudioCtx) this.ctx = new AudioCtx();
       }
       if (this.ctx && this.ctx.state === 'suspended') {
-        this.ctx.resume().catch(() => {});
+        this.ctx.resume().catch(() => { });
       }
     },
 
@@ -138,7 +138,7 @@
       this.muted = !this.muted;
       try {
         localStorage.setItem(STORAGE_KEYS.muted, this.muted ? '1' : '0');
-      } catch (_) {}
+      } catch (_) { }
       updateMuteUI();
       if (!this.muted) this.playTick(540);
     },
@@ -359,6 +359,9 @@
       dir: 1, // 1 = eastward (right), -1 = westward (left)
       strength: 0, // smoothed 0..1 visual intensity
     },
+    unstableTimerSpawn: 8.5,
+    challengeTimer: 11.0,
+    repositionChallenge: null,
     whales: [],
     woodGrain: [],
   };
@@ -394,7 +397,7 @@
   function saveBest(mode, val) {
     try {
       localStorage.setItem(STORAGE_KEYS[mode], String(Math.floor(val)));
-    } catch (_) {}
+    } catch (_) { }
   }
 
   function updateMuteUI() {
@@ -556,6 +559,9 @@
       lockFlash: 0,
       lockTime: 0,
       jamFlash: 0,
+      unstableTimer: 0,
+      cableWear: 0,
+      snappedTimer: 0,
     };
   }
 
@@ -626,6 +632,9 @@
 
     state.spawnCrabTimer = Math.max(3.6, 8.2 - wave * 0.55);
     state.spawnPearlTimer = 7 + Math.random() * 4;
+    state.unstableTimerSpawn = Math.max(5.5, 10.5 - wave * 0.6);
+    state.challengeTimer = wave >= 3 ? 7.5 : 14.0;
+    state.repositionChallenge = null;
     updateHUD();
   }
 
@@ -943,6 +952,14 @@
       targetY = action.y;
     }
 
+    const rod = state.rods[action.rod];
+    if (rod && !isCrab && !isPearl && rod.snappedTimer > 0) {
+      AudioEngine.playCableSnap();
+      twangColumnCable(action.rod, 11);
+      spawnPopup(rod.x, BEAM_Y - 10, `SNAPPED ${rod.snappedTimer.toFixed(1)}s`, '#ff9c7d', 13);
+      return;
+    }
+
     const overdrive = state.overdriveTimer > 0;
     state.harpoon = {
       ...action,
@@ -1014,6 +1031,13 @@
 
     const rod = state.rods[hp.rod];
     if (!rod) return;
+
+    if (rod.snappedTimer > 0) {
+      AudioEngine.playCableSnap();
+      twangColumnCable(rod.index, 10);
+      spawnPopup(rod.x, BEAM_Y - 10, 'RE-RIG PULLEY!', '#ffad87', 13);
+      return;
+    }
 
     if (rod.locked) {
       AudioEngine.playTick(680);
@@ -1479,11 +1503,16 @@
       return;
     }
 
-    // Interactive Per-Column Top Winch Pulleys (Click = hoist +1, Right-Click = unwind -1)
+    // Interactive Per-Column Top Winch Pulleys (Click = re-rig/stabilize cable OR hoist +1, R-Click = unwind -1)
     if (hit && hit.type === 'col_pulley') {
       state.selectedRod = hit.rod;
+      const rod = state.rods[hit.rod];
       state.colPulleyAngles[hit.rod] += isRightClick ? -1.8 : 1.8;
       twangColumnCable(hit.rod, 8.5);
+      if (rod && (rod.snappedTimer > 0 || rod.unstableTimer > 0)) {
+        repairColumnCable(hit.rod);
+        return;
+      }
       AudioEngine.playWinchRatchet(!isRightClick);
       stepRodValue(hit.rod, isRightClick ? -1 : 1);
       return;
@@ -1532,10 +1561,37 @@
     fireHarpoon({ type: 'earth_up', rod: hit.rod });
   }
 
+  function repairColumnCable(rodIdx) {
+    const rod = state.rods[rodIdx];
+    if (!rod) return false;
+    const wasSnapped = rod.snappedTimer > 0;
+    const wasUnstable = rod.unstableTimer > 0;
+    if (!wasSnapped && !wasUnstable) return false;
+
+    rod.snappedTimer = 0;
+    rod.unstableTimer = 0;
+    rod.cableWear = 0;
+    state.colPulleyAngles[rodIdx] += 2.6;
+    twangColumnCable(rodIdx, 10);
+    spawnSnapTether(rod.x, FRAME_Y - 1, rod.x, FRAME_Y + FRAME_H - 2, 12, '#8effd2', 0.36);
+    AudioEngine.playWinchRatchet(true);
+    AudioEngine.playTokenSave();
+    state.score += wasSnapped ? 110 : 75;
+    spawnPopup(rod.x, FRAME_Y + 26, wasSnapped ? 'RE-RIGGED!' : 'STABILIZED!', '#8effd2', 14);
+    updateHUD();
+    return true;
+  }
+
   function stepRodValue(rodIdx, delta) {
     const rod = state.rods[rodIdx];
     if (!rod || rod.locked) {
       AudioEngine.playTick(680);
+      return;
+    }
+    if (rod.snappedTimer > 0) {
+      AudioEngine.playCableSnap();
+      twangColumnCable(rodIdx, 11);
+      spawnPopup(rod.x, BEAM_Y - 10, 'CABLE SNAPPED!', '#ff9c7d', 13);
       return;
     }
     const next = clamp(rodValue(rod) + delta, 0, 9);
@@ -1567,15 +1623,21 @@
     updateHUD();
   }
 
-  function triggerCableSnapFeedback(rodIdx, x, y) {
+  function triggerCableSnapFeedback(rodIdx, x, y, interrupt = true) {
+    const rod = state.rods[rodIdx];
+    if (rod && interrupt) {
+      rod.snappedTimer = Math.max(rod.snappedTimer, 3.0);
+      rod.unstableTimer = 0;
+      rod.cableWear = 0;
+    }
     AudioEngine.playCableSnap();
-    twangColumnCable(rodIdx, 13.5);
-    state.shakeMag = Math.max(state.shakeMag, 5.5);
-    spawnSnapTether(state.carriageX, RAIL_Y - 22, x, y, 28, '#ffae7d', 0.5);
-    spawnSnapTether(x, FRAME_Y - 1, x, y, 16, '#ffe694', 0.42);
-    spawnParticles(x, y, 12, '#ffd080', 190, Math.PI * 2, 0, 3.0);
-    spawnRing(x, y, '#ffae7d', 44);
-    spawnPopup(x, y - 22, 'SNAP!', '#ffba8a', 15);
+    twangColumnCable(rodIdx, 14.5);
+    state.shakeMag = Math.max(state.shakeMag, 6.2);
+    spawnSnapTether(state.carriageX, RAIL_Y - 22, x, y, 28, '#ffae7d', 0.54);
+    spawnSnapTether(x, FRAME_Y - 1, x, y, 18, '#ffe694', 0.44);
+    spawnParticles(x, y, 14, '#ffd080', 200, Math.PI * 2, 0, 3.1);
+    spawnRing(x, y, '#ffae7d', 46);
+    spawnPopup(x, y - 22, interrupt ? 'SNAPPED! REPOSITION' : 'SNAP!', '#ffba8a', 15);
   }
 
   function canTransferBead(srcIdx, dstIdx, kind) {
@@ -1583,6 +1645,7 @@
     const src = state.rods[srcIdx];
     const dst = state.rods[dstIdx];
     if (!src || !dst || src.locked || dst.locked) return false;
+    if (dst.snappedTimer > 0) return false;
     if (kind === 'heaven') {
       return src.heavenActive && !dst.heavenActive;
     }
@@ -1634,6 +1697,20 @@
     const dir = dstIdx > srcIdx ? '→' : '←';
     spawnPopup((src.x + dst.x) * 0.5, fromY - 22, `MOVE ${valMoved} ${dir}`, '#ffe994', 15);
 
+    const rc = state.repositionChallenge;
+    if (rc && rc.src === srcIdx && rc.dst === dstIdx) {
+      state.repositionChallenge = null;
+      state.score += 250;
+      state.tideTime = Math.min(state.tideMax, state.tideTime + 3.0);
+      src.unstableTimer = 0; src.cableWear = 0;
+      dst.unstableTimer = 0; dst.cableWear = 0;
+      spawnParticles((src.x + dst.x) * 0.5, fromY, 18, '#8effd2', 220, Math.PI * 2, 0, 3.4);
+      spawnPopup((src.x + dst.x) * 0.5, FRAME_Y + 34, 'REPOSITION +250 · +3s!', '#8effd2', 16);
+      AudioEngine.playLockChime(Math.min(7, state.combo + 1));
+    } else if (src.snappedTimer > 0) {
+      src.snappedTimer = Math.max(0, src.snappedTimer - 1.5);
+    }
+
     checkRodMatch(src);
     checkRodMatch(dst);
     updateHUD();
@@ -1658,10 +1735,26 @@
     const hoverRod = findNearestRod(sx);
     d.targetRod = Math.abs(sx - ROD_XS[hoverRod]) <= ROD_SPACING * 0.52 ? hoverRod : d.rod;
 
-    // Spin the column's dedicated winch pulley proportionally to cable drag
+    // While snapped, vertical movement is interrupted — players can still reposition sideways!
+    if (rod.snappedTimer > 0) {
+      d.overStretch = 0;
+      return;
+    }
+
     const dy = sy - prevY;
     state.colPulleyAngles[d.rod] = (state.colPulleyAngles[d.rod] || 0) + dy * 0.085;
     state.winchAngle += dy * 0.04;
+
+    if (rod.unstableTimer > 0 && Math.abs(dy) > 0.5) {
+      rod.cableWear += Math.abs(dy) * 0.0042;
+      if (rod.cableWear >= 1) {
+        const snapY = d.kind === 'heaven' ? rod.heavenY : rod.earthY[d.index];
+        state.drag = null;
+        canvas.style.cursor = 'crosshair';
+        triggerCableSnapFeedback(rod.index, rod.x, snapY, true);
+        return;
+      }
+    }
 
     if (d.kind === 'heaven') {
       const minY = heavenRestY(false);
@@ -2093,9 +2186,11 @@
   function update(dt) {
     state.time += dt;
 
+    // Cloud drift
     // Cloud drift (accelerates smoothly during wind gusts!)
     const gustPush = state.gust.strength * state.gust.dir;
     for (const c of state.clouds) {
+      c.x += c.spd * dt;
       c.x += (c.spd + gustPush * (c.layer === 2 ? 0.14 : c.layer === 1 ? 0.08 : 0.04)) * dt;
       if (c.x > 1.24) c.x = -0.24;
       if (c.x < -0.24) c.x = 1.24;
@@ -2103,6 +2198,7 @@
 
     // Wind ribbons
     for (const w of state.windStreaks) {
+      w.x += w.spd * dt;
       w.x += (w.spd + gustPush * 0.34) * dt;
       if (w.x > 1.22) {
         w.x = -0.22;
@@ -2116,6 +2212,7 @@
 
     // Sunlit pollen motes
     for (const m of state.motes) {
+      m.x += m.vx * dt;
       m.x += (m.vx + gustPush * 0.18) * dt;
       m.y += m.vy * dt + Math.sin(state.time * 1.6 + m.phase) * 0.004 * dt;
       if (m.x > 1.05) m.x = -0.05;
@@ -2144,6 +2241,72 @@
 
     // Spin overhead winch pulleys gently in wind, faster when harpoon active!
     state.winchAngle += (state.harpoon ? (state.harpoon.phase === 'extend' ? 14 : -13) : 0.45 + state.gust.strength * state.gust.dir * 3.8) * dt;
+
+    // Per-column unstable & snapped winch cable timers
+    if (state.phase === 'playing') {
+      for (const rod of state.rods) {
+        if (rod.snappedTimer > 0) {
+          rod.snappedTimer = Math.max(0, rod.snappedTimer - dt);
+          if (rod.snappedTimer === 0) {
+            twangColumnCable(rod.index, 6);
+            AudioEngine.playWinchRatchet(true);
+            spawnPopup(rod.x, FRAME_Y + 26, 'CABLE READY', '#9effda', 12);
+          }
+        }
+        if (rod.unstableTimer > 0) {
+          rod.unstableTimer = Math.max(0, rod.unstableTimer - dt);
+          if (state.gust.phase === 'active') {
+            rod.cableWear += dt * 0.24;
+            if (rod.cableWear >= 1) {
+              triggerCableSnapFeedback(rod.index, rod.x, BEAM_Y + BEAM_H * 0.5, true);
+            }
+          }
+        }
+      }
+
+      // Spawn Unstable Cable obstacle (Voyage Wave 2+)
+      if (state.mode === 'voyage' && state.wave >= 2) {
+        state.unstableTimerSpawn -= dt;
+        if (state.unstableTimerSpawn <= 0) {
+          const maxUnstable = state.wave >= 5 ? 2 : 1;
+          const currUnstable = state.rods.filter((r) => r.unstableTimer > 0 || r.snappedTimer > 0).length;
+          if (currUnstable < maxUnstable) {
+            const open = state.rods.filter((r) => !r.locked && r.unstableTimer <= 0 && r.snappedTimer <= 0);
+            if (open.length) {
+              const pick = open[Math.floor(Math.random() * open.length)];
+              pick.unstableTimer = 10.5;
+              pick.cableWear = 0.12;
+              twangColumnCable(pick.index, 9);
+              AudioEngine.playGustWarning();
+              spawnPopup(pick.x, FRAME_Y + 24, 'UNSTABLE!', '#ffbc82', 13);
+            }
+          }
+          state.unstableTimerSpawn = Math.max(6.5, 11.5 - state.wave * 0.6) + Math.random() * 2;
+        }
+      }
+
+      // Spawn Repositioning Challenge (Voyage Wave 3+)
+      if (state.repositionChallenge) {
+        state.repositionChallenge.timer -= dt;
+        if (state.repositionChallenge.timer <= 0) state.repositionChallenge = null;
+      } else if (state.mode === 'voyage' && state.wave >= 3) {
+        state.challengeTimer -= dt;
+        if (state.challengeTimer <= 0) {
+          const srcs = state.rods.filter((r) => !r.locked && r.earthActive > 0 && r.snappedTimer <= 0);
+          const dsts = state.rods.filter((r) => !r.locked && r.earthActive < EARTH_COUNT && r.snappedTimer <= 0);
+          if (srcs.length && dsts.length) {
+            const s = srcs[Math.floor(Math.random() * srcs.length)];
+            const validDsts = dsts.filter((d) => d.index !== s.index);
+            if (validDsts.length) {
+              const d = validDsts[Math.floor(Math.random() * validDsts.length)];
+              state.repositionChallenge = { src: s.index, dst: d.index, timer: 9.5, maxTimer: 9.5 };
+              spawnPopup((s.x + d.x) * 0.5, FRAME_Y + 46, 'SHIFT BEAD →', '#ffe694', 13);
+            }
+          }
+          state.challengeTimer = 10.5 + Math.random() * 4;
+        }
+      }
+    }
 
     // Periodic Wind Gust cycle & lightweight dock token physics
     const targetStrength = state.gust.phase === 'active' ? 1 : state.gust.phase === 'warning' ? 0.22 : 0;
@@ -2680,12 +2843,12 @@
 
       const fillTop =
         layer === 0 ? 'rgba(248, 242, 232, 0.46)' :
-        layer === 1 ? 'rgba(255, 247, 230, 0.72)' :
-                      'rgba(255, 244, 222, 0.58)';
+          layer === 1 ? 'rgba(255, 247, 230, 0.72)' :
+            'rgba(255, 244, 222, 0.58)';
       const fillBot =
         layer === 0 ? 'rgba(176, 206, 224, 0.3)' :
-        layer === 1 ? 'rgba(182, 204, 224, 0.54)' :
-                      'rgba(232, 206, 178, 0.44)';
+          layer === 1 ? 'rgba(182, 204, 224, 0.54)' :
+            'rgba(232, 206, 178, 0.44)';
 
       // Soft underside shadow lobes
       ctx.fillStyle = fillBot;
@@ -2844,19 +3007,26 @@
     for (const w of state.windStreaks) {
       const x = w.x * cw;
       const y = w.y * ch;
+      const grad = ctx.createLinearGradient(x - w.len, y, x, y);
       const len = w.len * (1 + state.gust.strength * 0.8);
       const grad = ctx.createLinearGradient(x - len, y, x, y);
       grad.addColorStop(0, 'rgba(255, 250, 236, 0)');
+      grad.addColorStop(0.5, `rgba(255, 250, 236, ${w.alpha})`);
       grad.addColorStop(0.5, `rgba(255, 250, 236, ${Math.min(0.68, w.alpha * gAlpha)})`);
       grad.addColorStop(1, 'rgba(255, 250, 236, 0)');
       ctx.strokeStyle = grad;
+      ctx.lineWidth = w.width;
       ctx.lineWidth = w.width * (1 + state.gust.strength * 0.55);
       ctx.beginPath();
+      ctx.moveTo(x - w.len, y + Math.sin(state.time * 2.2 + w.phase) * w.amp);
       ctx.moveTo(x - len, y + Math.sin(state.time * 2.2 * gAmp + w.phase) * w.amp);
       ctx.quadraticCurveTo(
+        x - w.len * 0.5,
+        y - Math.cos(state.time * 2.2 + w.phase) * w.amp,
         x - len * 0.5,
         y - Math.cos(state.time * 2.2 * gAmp + w.phase) * w.amp,
         x,
+        y + Math.sin(state.time * 2.2 + w.phase + 1.4) * w.amp * 0.6
         y + Math.sin(state.time * 2.2 * gAmp + w.phase + 1.4) * w.amp * 0.6
       );
       ctx.stroke();
@@ -3060,6 +3230,8 @@
   }
 
   function drawHarbourFlag(x, y, len, color, phaseOffset = 0) {
+    const wave = Math.sin(state.time * 5.2 + phaseOffset) * 6;
+    const wave2 = Math.cos(state.time * 4.4 + phaseOffset) * 4;
     const gustDir = state.gust.strength > 0.15 ? state.gust.dir : 1;
     const waveSpd = 5.2 + state.gust.strength * 9.5;
     const wave = Math.sin(state.time * waveSpd + phaseOffset) * (6 + state.gust.strength * 5);
@@ -3069,6 +3241,10 @@
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(x, y);
+    ctx.quadraticCurveTo(x + len * 0.5, y - 4 + wave * 0.5, x + len, y + 3 + wave);
+    ctx.lineTo(x + len * 0.78, y + 9 + wave2);
+    ctx.lineTo(x + len, y + 15 + wave);
+    ctx.quadraticCurveTo(x + len * 0.5, y + 12 + wave * 0.4, x, y + 14);
     ctx.quadraticCurveTo(x + effLen * 0.5, y - 4 + wave * 0.5, x + effLen, y + 3 + wave);
     ctx.lineTo(x + effLen * 0.78, y + 9 + wave2);
     ctx.lineTo(x + effLen, y + 15 + wave);
@@ -3081,6 +3257,7 @@
   function drawAnemometer(x, y) {
     ctx.save();
     ctx.translate(x, y);
+    ctx.rotate(state.time * 3.8);
     ctx.rotate(state.time * (3.8 + state.gust.strength * 14));
     ctx.strokeStyle = '#d49d46';
     ctx.lineWidth = 2;
@@ -3180,19 +3357,19 @@
     const subRightX = layout.subRight.x;
     const subRightY = layout.subRight.y;
 
-    // --- Far mooring pulley points on top corners of wooden abacus ---
+    // Far mooring pulley points on top corners of wooden abacus
     const abTopL = { x: FRAME_X - 12, y: FRAME_Y - 12 };
     const abTopR = { x: FRAME_X + FRAME_W + 12, y: FRAME_Y - 12 };
 
-    // --- Suspended wooden catwalks connecting outer sub-docks to upper docks ---
+    // Suspended wooden catwalks connecting outer sub-docks to upper docks
     drawSuspendedBridge(subLeftX + 108, subLeftY + 2, leftDockX + 38, leftDockY + 6, 30);
     drawSuspendedBridge(rightDockX + 112, rightDockY + 8, subRightX + 14, subRightY + 4, 28);
 
-    // --- Bunting festival pennant lines strung to the abacus frame ---
+    // Bunting festival pennant lines strung to the abacus frame
     drawBuntingLine(leftDockX + 68, leftDockY - 58, abTopL.x - 10, abTopL.y + 8, 22);
     drawBuntingLine(abTopR.x + 10, abTopR.y + 8, rightDockX + 76, rightDockY - 62, 24);
 
-    // --- Heavy winch mooring cables physically tying docks to the abacus ---
+    // Heavy winch mooring cables physically tying docks to the abacus
     ctx.save();
     ctx.strokeStyle = '#4e351e';
     ctx.lineWidth = 3.6;
@@ -3203,7 +3380,6 @@
     ctx.quadraticCurveTo(FRAME_X + FRAME_W + 44, rightDockY + 28, abTopR.x, abTopR.y + 24);
     ctx.stroke();
 
-    // Sunlit hemp cable highlight thread
     ctx.strokeStyle = 'rgba(246, 214, 152, 0.42)';
     ctx.lineWidth = 1.1;
     ctx.setLineDash([6, 6]);
@@ -3211,12 +3387,23 @@
     ctx.setLineDash([]);
     ctx.restore();
 
-    // --- LEFT MAIN FLOATING DOCK (Guarded deck + anemometer lighthouse gantry) ---
+    // Small helper for exposed unguarded platform warning bevel
+    const drawUnguardedEdge = (x, y, w) => {
+      ctx.save();
+      ctx.fillStyle = '#d96b38';
+      ctx.fillRect(x, y, w, 3);
+      ctx.fillStyle = '#ffe594';
+      for (let sx = x + 3; sx < x + w - 4; sx += 10) {
+        ctx.fillRect(sx, y, 5, 3);
+      }
+      ctx.restore();
+    };
+
+    // --- LEFT MAIN FLOATING DOCK (Guarded rear deck + unguarded loading finger) ---
     drawFloatingRockIsland(leftDockX + 68, leftDockY + 12, 132, 68);
     drawWoodenDeck(leftDockX, leftDockY, 138, 12);
-    // Unguarded projecting loading finger facing the abacus!
     drawWoodenDeck(leftDockX + 126, leftDockY + 4, 34, 7);
-    // Guarded rear ledge with wooden balusters & warm lanterns
+    drawUnguardedEdge(leftDockX + 126, leftDockY + 4, 34);
     drawGuardRail(leftDockX + 6, leftDockX + 94, leftDockY, true);
 
     // Timber gantry tower
@@ -3227,19 +3414,17 @@
     ctx.fillStyle = '#7c4824';
     ctx.fillRect(leftDockX + 20, leftDockY - 62, 58, 7);
     ctx.fillRect(leftDockX + 16, leftDockY - 82, 66, 9);
-    // Flag pole & waving harbour pennant
     ctx.fillStyle = '#3f2210';
     ctx.fillRect(leftDockX + 47, leftDockY - 122, 4, 42);
     drawHarbourFlag(leftDockX + 51, leftDockY - 120, 32, '#df6d47', 0.3);
     drawAnemometer(leftDockX + 22, leftDockY - 94);
     ctx.restore();
 
-    // --- RIGHT MAIN FLOATING DOCK (Cargo crane, crates & guarded balcony) ---
+    // --- RIGHT MAIN FLOATING DOCK (Guarded outer balcony + unguarded hoist ledge) ---
     drawFloatingRockIsland(rightDockX + 74, rightDockY + 12, 136, 72);
     drawWoodenDeck(rightDockX, rightDockY, 144, 12);
-    // Unguarded overhanging hoist ledge facing the abacus!
     drawWoodenDeck(rightDockX - 24, rightDockY + 4, 36, 7);
-    // Guarded outer railing
+    drawUnguardedEdge(rightDockX - 24, rightDockY + 4, 36);
     drawGuardRail(rightDockX + 48, rightDockX + 136, rightDockY, true);
 
     // Cargo crates & tally barrel
@@ -3262,7 +3447,6 @@
     ctx.moveTo(rightDockX + 62, rightDockY - 72);
     ctx.lineTo(rightDockX + 10, rightDockY - 94);
     ctx.stroke();
-    // Swinging suspended cargo sling beneath unguarded ledge (swings harder in wind!)
     const swing = Math.sin(state.time * (1.6 + state.gust.strength * 3.5)) * (7 + state.gust.strength * 14) + state.gust.strength * state.gust.dir * 16;
     ctx.strokeStyle = '#4e351e';
     ctx.lineWidth = 1.6;
@@ -3274,10 +3458,11 @@
     drawHarbourFlag(rightDockX + 67, rightDockY - 84, 28, '#4cb2a7', 2.1);
     ctx.restore();
 
-    // --- LOWER-LEFT UNGUARDED MOORING PIER (exposed cliff finger) ---
+    // --- LOWER-LEFT UNGUARDED MOORING PIER (exposed on both ends!) ---
     drawFloatingRockIsland(subLeftX + 54, subLeftY + 11, 108, 52);
     drawWoodenDeck(subLeftX, subLeftY, 114, 11);
-    // Single brass mooring bollard (clearly unguarded dock!)
+    drawUnguardedEdge(subLeftX + 2, subLeftY, 20);
+    drawUnguardedEdge(subLeftX + 92, subLeftY, 20);
     ctx.fillStyle = '#c9933c';
     roundRectPath(subLeftX + 18, subLeftY - 11, 9, 11, 3);
     ctx.fill();
@@ -3302,7 +3487,6 @@
       const isHovered = state.hoverTarget && state.hoverTarget.type === 'dock_token' && state.hoverTarget.tokenId === tk.id;
       const jitter = (state.gust.phase === 'warning' && isExposed && tk.tethered <= 0) ? Math.sin(state.time * 36 + tk.id) * 2.2 : 0;
 
-      // Brass tether cord when token has been rescued & anchored!
       if (tk.tethered > 0) {
         drawBraidedTether(d.x + tk.homeX, d.y + 2, pos.x, pos.y, 1.5, state.time * 16, 0.9, '#8effd2', 1.8);
       }
@@ -3319,7 +3503,6 @@
       ctx.arc(0, 0, 24, 0, Math.PI * 2);
       ctx.fill();
 
-      // Hover or danger warning ring
       if (isHovered || danger > 0.35) {
         ctx.beginPath();
         ctx.arc(0, 0, 17 + (danger > 0.35 ? Math.sin(state.time * 16) * 2.5 : 0), 0, Math.PI * 2);
@@ -3369,1158 +3552,1235 @@
     }
   }
 
-  function drawPulleyWheel(cx, cy, r, angle) {
-    ctx.save();
-    ctx.translate(cx, cy);
-    ctx.rotate(angle);
+    function drawPulleyWheel(cx, cy, r, angle) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.rotate(angle);
 
-    // Outer brass grooved rim
-    ctx.beginPath();
-    ctx.arc(0, 0, r, 0, Math.PI * 2);
-    const pg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 1, 0, 0, r);
-    pg.addColorStop(0, '#fff2c2');
-    pg.addColorStop(0.6, '#c89038');
-    pg.addColorStop(1, '#6a4012');
-    ctx.fillStyle = pg;
-    ctx.fill();
-    ctx.strokeStyle = '#472909';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Inner spokes
-    ctx.strokeStyle = '#3d2208';
-    ctx.lineWidth = 2.2;
-    for (let s = 0; s < 4; s++) {
-      ctx.rotate(Math.PI * 0.5);
+      // Outer brass grooved rim
       ctx.beginPath();
-      ctx.moveTo(-r + 4, 0);
-      ctx.lineTo(r - 4, 0);
-      ctx.stroke();
-    }
-
-    // Center pin
-    ctx.beginPath();
-    ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
-    ctx.fillStyle = '#fff0c0';
-    ctx.fill();
-    ctx.restore();
-  }
-
-  function drawWoodenAbacusFrame() {
-    // Upper harbour suspension cables & corner winch drums
-    ctx.save();
-    ctx.strokeStyle = '#563920';
-    ctx.lineWidth = 6;
-    ctx.beginPath();
-    ctx.moveTo(FRAME_X + 26, FRAME_Y - 10);
-    ctx.lineTo(FRAME_X + 26, -120);
-    ctx.moveTo(FRAME_X + FRAME_W - 26, FRAME_Y - 10);
-    ctx.lineTo(FRAME_X + FRAME_W - 26, -120);
-    ctx.stroke();
-    ctx.restore();
-
-    // Heavy timber anchor chains hanging below the bridge into clouds
-    ctx.save();
-    ctx.strokeStyle = 'rgba(72, 52, 34, 0.72)';
-    ctx.lineWidth = 4;
-    ctx.setLineDash([7, 5]);
-    ctx.beginPath();
-    ctx.moveTo(FRAME_X + 42, RAIL_Y + 24);
-    ctx.lineTo(FRAME_X + 34, RAIL_Y + 140);
-    ctx.moveTo(FRAME_X + FRAME_W - 42, RAIL_Y + 24);
-    ctx.lineTo(FRAME_X + FRAME_W - 34, RAIL_Y + 140);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-
-    // Drop shadow beneath wooden abacus frame
-    ctx.save();
-    ctx.shadowColor = 'rgba(20, 32, 48, 0.48)';
-    ctx.shadowBlur = 34;
-    ctx.shadowOffsetY = 18;
-    roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
-    const outerWood = ctx.createLinearGradient(0, FRAME_Y - 20, 0, FRAME_Y + FRAME_H + 20);
-    outerWood.addColorStop(0, PAL.cedarHi);
-    outerWood.addColorStop(0.28, PAL.cedarMid);
-    outerWood.addColorStop(0.75, PAL.walnutMid);
-    outerWood.addColorStop(1, PAL.walnutDark);
-    ctx.fillStyle = outerWood;
-    ctx.fill();
-    ctx.restore();
-
-    // Subtle hand-carved wood grain streaks along top/bottom timber rails
-    ctx.save();
-    ctx.beginPath();
-    roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
-    ctx.clip();
-    ctx.strokeStyle = 'rgba(30, 14, 6, 0.22)';
-    ctx.lineWidth = 1.4;
-    for (const g of state.woodGrain) {
-      const gy = FRAME_Y - 18 + g.offset * (FRAME_H + 36);
-      ctx.globalAlpha = g.alpha;
-      ctx.beginPath();
-      ctx.moveTo(FRAME_X - 20, gy);
-      ctx.quadraticCurveTo(FRAME_X + FRAME_W * 0.5, gy + g.wave, FRAME_X + FRAME_W + 20, gy);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    // Sunlit bevel & brass frame trim
-    roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
-    ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffeb9e' : '#dca852';
-    ctx.lineWidth = 3;
-    ctx.stroke();
-
-    // Inner warm slate-navy chalk recess for crisp puzzle readability
-    roundRectPath(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 12);
-    const cavity = ctx.createLinearGradient(0, FRAME_Y, 0, FRAME_Y + FRAME_H);
-    cavity.addColorStop(0, 'rgba(31, 46, 62, 0.94)');
-    cavity.addColorStop(0.5, 'rgba(23, 35, 49, 0.94)');
-    cavity.addColorStop(1, 'rgba(18, 28, 40, 0.96)');
-    ctx.fillStyle = cavity;
-    ctx.fill();
-
-    // Subtle numerical ledger hairlines inside backing
-    ctx.save();
-    ctx.strokeStyle = 'rgba(248, 232, 198, 0.06)';
-    ctx.lineWidth = 1;
-    for (let y = FRAME_Y + 40; y < FRAME_Y + FRAME_H - 12; y += 38) {
-      ctx.beginPath();
-      ctx.moveTo(FRAME_X + 10, y);
-      ctx.lineTo(FRAME_X + FRAME_W - 10, y);
-      ctx.stroke();
-    }
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(12, 8, 5, 0.72)';
-    ctx.lineWidth = 3.2;
-    roundRectPath(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 12);
-    ctx.stroke();
-
-    // Side brass corner gussets with rivets
-    const corners = [
-      [FRAME_X - 5, FRAME_Y - 5],
-      [FRAME_X + FRAME_W + 5, FRAME_Y - 5],
-      [FRAME_X - 5, FRAME_Y + FRAME_H + 5],
-      [FRAME_X + FRAME_W + 5, FRAME_Y + FRAME_H + 5],
-    ];
-    for (const [cx, cy] of corners) {
-      ctx.beginPath();
-      ctx.arc(cx, cy, 8, 0, Math.PI * 2);
-      const rg = ctx.createRadialGradient(cx - 2, cy - 2, 1, cx, cy, 8);
-      rg.addColorStop(0, '#fff3c4');
-      rg.addColorStop(0.55, '#c9933c');
-      rg.addColorStop(1, '#683f12');
-      ctx.fillStyle = rg;
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      const pg = ctx.createRadialGradient(-r * 0.3, -r * 0.3, 1, 0, 0, r);
+      pg.addColorStop(0, '#fff2c2');
+      pg.addColorStop(0.6, '#c89038');
+      pg.addColorStop(1, '#6a4012');
+      ctx.fillStyle = pg;
       ctx.fill();
-    }
+      ctx.strokeStyle = '#472909';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
 
-    // Active column spotlight
-    const activeRod = state.rods[state.selectedRod];
-    if (activeRod && state.phase === 'playing') {
-      const gx = activeRod.x;
-      const cg = ctx.createLinearGradient(gx - 48, 0, gx + 48, 0);
-      cg.addColorStop(0, 'rgba(255, 232, 174, 0)');
-      cg.addColorStop(0.5, state.overdriveTimer > 0 ? 'rgba(255, 224, 122, 0.16)' : 'rgba(255, 232, 174, 0.1)');
-      cg.addColorStop(1, 'rgba(255, 232, 174, 0)');
-      ctx.fillStyle = cg;
-      ctx.fillRect(gx - 48, FRAME_Y + 2, 96, FRAME_H - 4);
-    }
-
-    // Dual spinning corner Master Winch Pulley Drums (interactive!)
-    const hovLeftW = state.hoverTarget && state.hoverTarget.type === 'master_winch' && state.hoverTarget.side === 'left';
-    const hovRightW = state.hoverTarget && state.hoverTarget.type === 'master_winch' && state.hoverTarget.side === 'right';
-    drawPulleyWheel(FRAME_X - 18, FRAME_Y - 16, hovLeftW ? 17.5 : 15, state.winchAngle);
-    drawPulleyWheel(FRAME_X + FRAME_W + 18, FRAME_Y - 16, hovRightW ? 17.5 : 15, -state.winchAngle);
-
-    if (hovLeftW || hovRightW) {
-      ctx.save();
-      ctx.fillStyle = '#fff3ca';
-      ctx.font = '800 10px "Segoe UI", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.fillText(hovLeftW ? 'HOIST +1' : 'CLEAR 0', hovLeftW ? FRAME_X - 18 : FRAME_X + FRAME_W + 18, FRAME_Y - 40);
-      ctx.restore();
-    }
-
-    // Numerical Columns: designated brass stops, vibrating winch cables & interactive pulleys
-    for (let i = 0; i < NUM_RODS; i++) {
-      const rx = ROD_XS[i];
-      const rod = state.rods[i];
-      const isActive = i === state.selectedRod && state.phase === 'playing';
-      const isDraggedCol = state.drag && state.drag.rod === i;
-      const isTransferTarget = state.drag && state.drag.moved && state.drag.targetRod === i && i !== state.drag.rod;
-      const vibAmp = state.colCableAmp[i] || 0;
-      const vibWave = vibAmp * Math.sin(state.colCablePhase[i] || 0);
-
-      // Vibrating flanking vertical winch-tether cables (reacts physically to impacts & drags!)
-      ctx.save();
-      ctx.strokeStyle = isDraggedCol
-        ? (state.drag.overStretch > 20 ? 'rgba(255, 138, 102, 0.92)' : 'rgba(255, 228, 128, 0.82)')
-        : isTransferTarget
-        ? 'rgba(130, 255, 210, 0.8)'
-        : isActive
-        ? 'rgba(246, 214, 152, 0.42)'
-        : 'rgba(235, 204, 146, 0.22)';
-      ctx.lineWidth = isDraggedCol || isTransferTarget ? 2.2 : 1.25;
-      const midCableY = FRAME_Y + FRAME_H * 0.5;
-      for (const offset of [-14, 14]) {
+      // Inner spokes
+      ctx.strokeStyle = '#3d2208';
+      ctx.lineWidth = 2.2;
+      for (let s = 0; s < 4; s++) {
+        ctx.rotate(Math.PI * 0.5);
         ctx.beginPath();
-        ctx.moveTo(rx + offset, FRAME_Y + 2);
-        ctx.quadraticCurveTo(rx + offset + vibWave, midCableY, rx + offset, FRAME_Y + FRAME_H - 2);
+        ctx.moveTo(-r + 4, 0);
+        ctx.lineTo(r - 4, 0);
         ctx.stroke();
       }
-      ctx.restore();
 
-      // Main carved hardwood/brass rod
-      const rGrad = ctx.createLinearGradient(rx - 6, 0, rx + 6, 0);
-      if (rod.locked || rod.balanced) {
-        rGrad.addColorStop(0, '#2d7c64');
-        rGrad.addColorStop(0.45, '#b8ffe3');
-        rGrad.addColorStop(1, '#1d5342');
-      } else if (isActive) {
-        rGrad.addColorStop(0, '#a06f28');
-        rGrad.addColorStop(0.45, '#fff0c4');
-        rGrad.addColorStop(1, '#6d4714');
-      } else {
-        rGrad.addColorStop(0, '#6a411a');
-        rGrad.addColorStop(0.45, '#dfb86c');
-        rGrad.addColorStop(1, '#4c2c10');
-      }
-      ctx.fillStyle = rGrad;
-      ctx.fillRect(rx - 5, FRAME_Y + 1, 10, FRAME_H - 2);
-
-      // Subtle brass detent notch rings showing EVERY designated resting position!
-      ctx.strokeStyle = 'rgba(255, 236, 184, 0.28)';
-      ctx.lineWidth = 1.4;
-      for (const dy of [heavenRestY(false), heavenRestY(true)]) {
-        ctx.beginPath();
-        ctx.moveTo(rx - 10, dy);
-        ctx.lineTo(rx + 10, dy);
-        ctx.stroke();
-      }
-      for (let k = 0; k < EARTH_COUNT; k++) {
-        for (const activeFlag of [true, false]) {
-          const dy = earthRestY(k, activeFlag);
-          ctx.beginPath();
-          ctx.moveTo(rx - 8, dy);
-          ctx.lineTo(rx + 8, dy);
-          ctx.stroke();
-        }
-      }
-
-      // Jam flash warning wash
-      if (rod.jamFlash > 0) {
-        ctx.fillStyle = `rgba(255, 92, 68, ${rod.jamFlash * 0.28})`;
-        ctx.fillRect(rx - 44, FRAME_Y + 2, 88, FRAME_H - 4);
-      }
-
-      // Animated tension shimmer pips on active column cables
-      if (isActive || isDraggedCol) {
-        ctx.save();
-        ctx.fillStyle = isDraggedCol ? '#fff0aa' : 'rgba(255, 232, 160, 0.55)';
-        const dir = state.drag && state.drag.moved ? Math.sign(state.drag.currY - state.drag.startY) || -1 : -1;
-        for (let t = 0; t < 3; t++) {
-          const phase = ((state.time * 0.9 * dir + t / 3) % 1 + 1) % 1;
-          const pyDot = FRAME_Y + 12 + phase * (FRAME_H - 24);
-          ctx.beginPath();
-          ctx.arc(rx - 14, pyDot, 1.9, 0, Math.PI * 2);
-          ctx.arc(rx + 14, pyDot, 1.9, 0, Math.PI * 2);
-          ctx.fill();
-        }
-        ctx.restore();
-      }
-
-      // Interactive per-column spinning pulley wheel at top frame rail!
-      const hovPulley = state.hoverTarget && state.hoverTarget.type === 'col_pulley' && state.hoverTarget.rod === i;
-      if (hovPulley || isTransferTarget) {
-        ctx.beginPath();
-        ctx.arc(rx, FRAME_Y - 1, 13.5, 0, Math.PI * 2);
-        ctx.fillStyle = isTransferTarget ? 'rgba(116, 255, 206, 0.28)' : 'rgba(255, 232, 152, 0.34)';
-        ctx.fill();
-        if (hovPulley) {
-          ctx.fillStyle = '#fff5cf';
-          ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('WINCH ▲', rx, FRAME_Y - 18);
-        }
-      }
-      drawPulleyWheel(rx, FRAME_Y - 1, hovPulley ? 10.5 : 8.5, state.colPulleyAngles[i] || 0);
-
-      // Carved inlaid column footer odometer plaque (click to INSPECT numerical column!)
-      const colSum = rodValue(rod);
-      const colMatch = colSum === rod.target;
-      const hovPlaque = state.hoverTarget && state.hoverTarget.type === 'inspect_plaque' && state.hoverTarget.rod === i;
-      const isInspected = state.inspectCol === i;
-      const pw = 76;
-      const ph = 20;
-      const py = FRAME_Y + FRAME_H + 1;
-      roundRectPath(rx - pw * 0.5, py, pw, ph, 10);
-      ctx.fillStyle = rod.locked
-        ? '#145947'
-        : colMatch
-        ? '#1c6c52'
-        : colSum > rod.target
-        ? '#6c2419'
-        : '#1e2a36';
-      ctx.fill();
-      ctx.strokeStyle = isInspected
-        ? '#fff3b8'
-        : rod.locked || colMatch
-        ? '#7effcf'
-        : colSum > rod.target
-        ? '#ff9475'
-        : hovPlaque
-        ? '#fff0b8'
-        : isActive
-        ? '#fce5ab'
-        : 'rgba(220, 168, 82, 0.72)';
-      ctx.lineWidth = isInspected || hovPlaque ? 2.4 : isActive ? 1.9 : 1.3;
-      ctx.stroke();
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillStyle = 'rgba(248, 232, 198, 0.75)';
-      ctx.font = '700 10px Georgia, "Palatino Linotype", serif';
-      ctx.fillText(`${ROMAN_COLS[i]} :`, rx - 13, py + 10.5);
-      ctx.fillStyle = rod.locked || colMatch ? '#dfffef' : colSum > rod.target ? '#ffc9ba' : '#fff5de';
-      ctx.font = '800 12.5px "Segoe UI", system-ui, sans-serif';
-      ctx.fillText(String(colSum), rx + 12, py + 10.5);
-
-      if (hovPlaque && !isInspected) {
-        ctx.fillStyle = '#ffe9a6';
-        ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
-        ctx.fillText('INSPECT', rx, py + ph + 9);
-      }
-    }
-
-    // Carved Mahogany & Brass Reckoning Beam
-    ctx.save();
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
-    ctx.shadowBlur = 10;
-    ctx.shadowOffsetY = 4;
-    const beamGrad = ctx.createLinearGradient(0, BEAM_Y, 0, BEAM_BOTTOM);
-    beamGrad.addColorStop(0, '#f4d998');
-    beamGrad.addColorStop(0.24, '#c28a38');
-    beamGrad.addColorStop(0.76, '#6e4016');
-    beamGrad.addColorStop(1, '#3b1e0a');
-    ctx.fillStyle = beamGrad;
-    ctx.fillRect(FRAME_X - 8, BEAM_Y, FRAME_W + 16, BEAM_H);
-    ctx.restore();
-
-    ctx.strokeStyle = 'rgba(255, 240, 196, 0.56)';
-    ctx.lineWidth = 1.4;
-    ctx.beginPath();
-    ctx.moveTo(FRAME_X - 6, BEAM_Y + 1.5);
-    ctx.lineTo(FRAME_X + FRAME_W + 6, BEAM_Y + 1.5);
-    ctx.stroke();
-
-    // Crisp numerical tally window inside beam for every column
-    for (let i = 0; i < NUM_RODS; i++) {
-      const rod = state.rods[i];
-      const val = rodValue(rod);
-      const isMatch = val === rod.target;
-      const bw = 44;
-      const bh = 22;
-
-      roundRectPath(rod.x - bw * 0.5, BEAM_Y + 4, bw, bh, 11);
-      ctx.fillStyle = rod.locked
-        ? '#145947'
-        : isMatch
-        ? '#1d6f55'
-        : val > rod.target
-        ? '#72261b'
-        : '#182430';
-      ctx.fill();
-      ctx.strokeStyle = rod.locked
-        ? '#86ffd1'
-        : val > rod.target
-        ? '#ff9375'
-        : '#e8c474';
-      ctx.lineWidth = 1.9;
-      ctx.stroke();
-
-      ctx.fillStyle = rod.locked ? '#e3fff4' : val > rod.target ? '#ffc9ba' : '#fff5de';
-      ctx.font = '800 13.5px "Segoe UI", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(String(val), rod.x, BEAM_Y + 15.5);
-    }
-
-    // Timber Main Winch Bridge supporting the lower rail
-    drawWoodenDeck(FRAME_X - 36, RAIL_Y + 5, FRAME_W + 72, 16);
-    drawGuardRail(FRAME_X - 34, FRAME_X + 6, RAIL_Y + 5, true);
-    drawGuardRail(FRAME_X + FRAME_W - 6, FRAME_X + FRAME_W + 34, RAIL_Y + 5, true);
-  }
-
-  function drawMedallions() {
-    // Subtle carved Target Ledger brass backing rail spanning all 5 target medallions
-    const balCount = state.rods.filter((r) => rodValue(r) === r.target).length;
-    const allBal = balCount === state.rods.length && state.rods.length > 0;
-    roundRectPath(FRAME_X + 12, MEDALLION_Y - 12, FRAME_W - 24, 24, 12);
-    ctx.fillStyle = allBal ? 'rgba(20, 89, 71, 0.72)' : 'rgba(54, 32, 18, 0.62)';
-    ctx.fill();
-    ctx.strokeStyle = allBal ? '#8effd2' : 'rgba(235, 198, 122, 0.52)';
-    ctx.lineWidth = allBal ? 2.2 : 1.3;
-    ctx.stroke();
-
-    // Small crisp TARGET header tag on left edge of ledger bar
-    ctx.save();
-    ctx.fillStyle = allBal ? '#d4ffec' : '#fce5ab';
-    ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(allBal ? 'LOCKED' : 'LEDGER', FRAME_X + 34, MEDALLION_Y);
-    ctx.fillText(`${balCount}/${NUM_RODS}`, FRAME_X + FRAME_W - 34, MEDALLION_Y);
-    ctx.restore();
-
-    for (let i = 0; i < NUM_RODS; i++) {
-      const rod = state.rods[i];
-      const val = rodValue(rod);
-      const isBalanced = val === rod.target;
-      const diff = rod.target - val;
-      const mx = rod.x;
-      const my = MEDALLION_Y;
-      const isSurge = i === state.surgeRod && !isBalanced && !rod.locked;
-      const isSelected = i === state.selectedRod && state.phase === 'playing';
-      const r = isSelected ? 27 : 25;
-
-      // Brass neck pedestal joining frame
-      ctx.fillStyle = isBalanced || rod.locked ? '#2f9b76' : '#996b27';
-      ctx.fillRect(mx - 6, my + 12, 12, FRAME_Y - my - 10);
-
-      if (isSurge) {
-        const pulse = 0.5 + 0.3 * Math.sin(state.time * 7);
-        ctx.beginPath();
-        ctx.arc(mx, my, r + 9, 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(255, 224, 110, ${pulse * 0.45})`;
-        ctx.fill();
-      } else if (rod.lockFlash > 0) {
-        ctx.beginPath();
-        ctx.arc(mx, my, r + 10 * (1 - rod.lockFlash * 0.3), 0, Math.PI * 2);
-        ctx.fillStyle = `rgba(104, 255, 200, ${rod.lockFlash * 0.5})`;
-        ctx.fill();
-      }
-
-      ctx.save();
-      ctx.shadowColor = 'rgba(20, 28, 40, 0.45)';
-      ctx.shadowBlur = 10;
-      ctx.shadowOffsetY = 4;
+      // Center pin
       ctx.beginPath();
-      ctx.arc(mx, my, r, 0, Math.PI * 2);
-      const bezel = ctx.createRadialGradient(mx - 7, my - 8, 3, mx, my, r);
-      if (rod.locked || isBalanced) {
-        bezel.addColorStop(0, '#a6ffdc');
-        bezel.addColorStop(0.55, '#2fa880');
-        bezel.addColorStop(1, '#14523d');
-      } else if (isSurge) {
-        bezel.addColorStop(0, '#fff7c7');
-        bezel.addColorStop(0.55, '#f0b843');
-        bezel.addColorStop(1, '#8c5612');
-      } else if (diff < 0) {
-        bezel.addColorStop(0, '#ffc7b8');
-        bezel.addColorStop(0.55, '#d45f45');
-        bezel.addColorStop(1, '#6e2315');
-      } else {
-        bezel.addColorStop(0, '#fff2c8');
-        bezel.addColorStop(0.55, '#c9933c');
-        bezel.addColorStop(1, '#6b4114');
-      }
-      ctx.fillStyle = bezel;
+      ctx.arc(0, 0, r * 0.28, 0, Math.PI * 2);
+      ctx.fillStyle = '#fff0c0';
       ctx.fill();
-      ctx.restore();
-
-      // Inner ivory parchment dial (ALWAYS keeps target numeral visible; check badge when balanced!)
-      ctx.beginPath();
-      ctx.arc(mx, my, r - 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = rod.locked ? '#114d3b' : isBalanced ? '#165e47' : PAL.parchment;
-      ctx.fill();
-
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      if (rod.locked) {
-        ctx.strokeStyle = '#c4ffe6';
-        ctx.lineWidth = 3.6;
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
-        ctx.beginPath();
-        ctx.moveTo(mx - 8, my + 1);
-        ctx.lineTo(mx - 2, my + 7);
-        ctx.lineTo(mx + 9, my - 6);
-        ctx.stroke();
-      } else if (isBalanced) {
-        ctx.fillStyle = '#e0fff2';
-        ctx.font = '800 20px Georgia, "Palatino Linotype", serif';
-        ctx.fillText(String(rod.target), mx - 4, my + 1);
-        ctx.fillStyle = '#86ffd1';
-        ctx.font = '900 11px "Segoe UI", system-ui, sans-serif';
-        ctx.fillText('✓', mx + 10, my - 6);
-      } else {
-        ctx.fillStyle = isSurge ? '#7a3d00' : PAL.inkWarm;
-        ctx.font = '800 22px Georgia, "Palatino Linotype", serif';
-        ctx.fillText(String(rod.target), mx, my + 1);
-      }
-
-      // Live delta pill floating cleanly right above each medallion during play
-      if (state.phase === 'playing') {
-        const label = isBalanced ? 'BALANCED' : diff > 0 ? `+${diff}` : String(diff);
-        ctx.fillStyle = isBalanced ? '#8fffd4' : diff > 0 ? '#ffe8a8' : '#ffb096';
-        ctx.font = '900 9.5px "Segoe UI", system-ui, sans-serif';
-        ctx.fillText(label, mx, my - r - 8);
-      } else if (isSurge) {
-        ctx.fillStyle = '#fff0a4';
-        ctx.font = '900 10px "Segoe UI", system-ui, sans-serif';
-        ctx.fillText('×2', mx, my - r - 8);
-      }
-    }
-  }
-
-  function drawSorobanBead(x, y, rx, ry, kind, isActive, isHovered, isLocked, squash = 0) {
-    const sx = 1 + squash * 0.14;
-    const sy = 1 - squash * 0.18;
-
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.scale(sx, sy);
-
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
-    ctx.shadowBlur = isActive ? 10 : 6;
-    ctx.shadowOffsetY = 4;
-
-    // Hand-turned biconical wooden Soroban bead
-    ctx.beginPath();
-    ctx.moveTo(-rx, 0);
-    ctx.lineTo(-rx * 0.56, -ry);
-    ctx.lineTo(rx * 0.56, -ry);
-    ctx.lineTo(rx, 0);
-    ctx.lineTo(rx * 0.56, ry);
-    ctx.lineTo(-rx * 0.56, ry);
-    ctx.closePath();
-
-    const grad = ctx.createLinearGradient(0, -ry, 0, ry);
-    if (isLocked) {
-      grad.addColorStop(0, kind === 'heaven' ? '#fff3be' : '#baffe5');
-      grad.addColorStop(0.45, kind === 'heaven' ? '#e8b04d' : '#3ac99d');
-      grad.addColorStop(1, kind === 'heaven' ? '#8c5a18' : '#16634d');
-    } else if (kind === 'heaven') {
-      grad.addColorStop(0, isActive ? '#ffe4a2' : '#f7be72');
-      grad.addColorStop(0.48, isActive ? '#eb8f34' : '#c86c22');
-      grad.addColorStop(1, isActive ? '#96400a' : '#6e320b');
-    } else {
-      grad.addColorStop(0, isActive ? '#96f7e8' : '#58d1c2');
-      grad.addColorStop(0.48, isActive ? '#2ebca8' : '#238a80');
-      grad.addColorStop(1, isActive ? '#126960' : '#0f4c49');
-    }
-    ctx.fillStyle = grad;
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-
-    // Facet rim
-    ctx.strokeStyle = isHovered
-      ? '#fff9dc'
-      : isActive
-      ? 'rgba(255, 245, 214, 0.78)'
-      : 'rgba(255, 245, 214, 0.34)';
-    ctx.lineWidth = isHovered ? 2.6 : 1.5;
-    ctx.stroke();
-
-    // Turned lacquer ridge highlight
-    ctx.beginPath();
-    ctx.moveTo(-rx * 0.74, -ry * 0.14);
-    ctx.lineTo(rx * 0.74, -ry * 0.14);
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
-
-    // Crisp inlaid numeral
-    ctx.fillStyle = isActive ? '#fffdf5' : 'rgba(255, 250, 238, 0.88)';
-    ctx.font = kind === 'heaven'
-      ? '900 16px Georgia, "Palatino Linotype", serif'
-      : '800 13px "Segoe UI", system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(kind === 'heaven' ? '5' : '1', 0, 1);
-
-    ctx.restore();
-  }
-
-  function drawBeads() {
-    for (let i = 0; i < NUM_RODS; i++) {
-      const rod = state.rods[i];
-      const isSelectedCol = i === state.selectedRod && state.phase === 'playing';
-      const isSelHeaven = isSelectedCol && state.selectedBead.kind === 'heaven';
-      const hovHeaven =
-        state.hoverTarget &&
-        state.hoverTarget.type === 'heaven' &&
-        state.hoverTarget.rod === i;
-      const dragHeaven =
-        state.drag && state.drag.rod === i && state.drag.kind === 'heaven' && state.drag.moved;
-
-      if (isSelHeaven || dragHeaven) {
-        drawSelectedBeadReticle(rod.x, rod.heavenY, BEAD_RX + 10, BEAD_RY_HEAVEN + 6, dragHeaven);
-      }
-      drawSorobanBead(
-        rod.x,
-        rod.heavenY,
-        BEAD_RX + (dragHeaven ? 7 : hovHeaven ? 5.5 : 4),
-        BEAD_RY_HEAVEN + (dragHeaven ? 1.5 : 0),
-        'heaven',
-        rod.heavenActive,
-        hovHeaven || isSelHeaven,
-        rod.locked || rod.balanced,
-        rod.heavenSquash
-      );
-
-      for (let b = 0; b < EARTH_COUNT; b++) {
-        const isActive = b < rod.earthActive;
-        const isSelEarth = isSelectedCol && state.selectedBead.kind === 'earth' && state.selectedBead.index === b;
-        const hovEarth =
-          state.hoverTarget &&
-          state.hoverTarget.type === 'earth_bead' &&
-          state.hoverTarget.rod === i &&
-          state.hoverTarget.index === b;
-        const dragEarth =
-          state.drag && state.drag.rod === i && state.drag.kind === 'earth' && state.drag.index === b && state.drag.moved;
-
-        if (isSelEarth || dragEarth) {
-          drawSelectedBeadReticle(rod.x, rod.earthY[b], BEAD_RX + 7, BEAD_RY_EARTH + 6, dragEarth);
-        }
-        drawSorobanBead(
-          rod.x,
-          rod.earthY[b],
-          BEAD_RX + (dragEarth ? 3 : hovEarth ? 1.5 : 0),
-          BEAD_RY_EARTH + (dragEarth ? 1.2 : 0),
-          'earth',
-          isActive,
-          hovEarth || isSelEarth,
-          rod.locked || rod.balanced,
-          rod.earthSquash[b]
-        );
-      }
-    }
-
-    if (state.phase === 'playing' && state.tutorialHintActive) {
-      const r = state.rods.find((rd) => !rd.locked);
-      if (r) {
-        const val = rodValue(r);
-        const needHeaven = r.target >= 5 && !r.heavenActive;
-        const needReel = val > r.target;
-        const bob = Math.sin(state.time * 6) * 4;
-        const earthIdx = needReel
-          ? Math.max(0, r.earthActive - 1)
-          : Math.min(EARTH_COUNT - 1, r.earthActive);
-        const cx = r.x + BEAD_RX + 22;
-        const cy = needHeaven ? r.heavenY + bob : r.earthY[earthIdx] + bob;
-        ctx.save();
-        ctx.fillStyle = needReel ? '#ffad87' : '#ffe694';
-        ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'middle';
-        ctx.fillText(needHeaven ? '↓ 5' : needReel ? '↓ -1' : '↑ 1', cx - 6, cy);
-        ctx.restore();
-      }
-    }
-  }
-
-  function drawSelectedBeadReticle(x, y, rx, ry, isDragging = false) {
-    const pulse = 0.55 + 0.3 * Math.sin(state.time * 7);
-    ctx.save();
-    ctx.translate(x, y);
-    ctx.strokeStyle = isDragging ? '#fff09e' : `rgba(255, 232, 148, ${pulse})`;
-    ctx.lineWidth = isDragging ? 2.6 : 1.9;
-    ctx.setLineDash([6, 4]);
-    ctx.lineDashOffset = -state.time * 18;
-    roundRectPath(-rx, -ry, rx * 2, ry * 2, 12);
-    ctx.stroke();
-    ctx.setLineDash([]);
-    ctx.restore();
-  }
-
-  function drawColumnInspector() {
-    if (state.phase !== 'playing' || state.inspectCol < 0) return;
-    const rod = state.rods[state.inspectCol];
-    if (!rod) return;
-
-    const val = rodValue(rod);
-    const diff = rod.target - val;
-    const isBalanced = diff === 0;
-    const cardW = 166;
-    const cardH = 122;
-    const placeRight = state.inspectCol < 3;
-    const cx = placeRight
-      ? Math.min(FRAME_X + FRAME_W - cardW - 6, rod.x + 56)
-      : Math.max(FRAME_X + 6, rod.x - cardW - 56);
-    const cy = BEAM_Y + BEAM_H + 18;
-
-    ctx.save();
-    ctx.strokeStyle = 'rgba(255, 232, 152, 0.72)';
-    ctx.lineWidth = 1.6;
-    ctx.setLineDash([4, 3]);
-    ctx.beginPath();
-    ctx.moveTo(rod.x, cy + 16);
-    ctx.lineTo(placeRight ? cx : cx + cardW, cy + 16);
-    ctx.stroke();
-    ctx.setLineDash([]);
-
-    ctx.shadowColor = 'rgba(10, 18, 28, 0.52)';
-    ctx.shadowBlur = 18;
-    ctx.shadowOffsetY = 6;
-    roundRectPath(cx, cy, cardW, cardH, 12);
-    ctx.fillStyle = 'rgba(26, 36, 48, 0.94)';
-    ctx.fill();
-    ctx.shadowColor = 'transparent';
-    ctx.strokeStyle = isBalanced ? '#7effcf' : '#e8c474';
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-
-    ctx.fillStyle = isBalanced ? '#8affd4' : '#fce5ab';
-    ctx.font = '800 10.5px Georgia, "Palatino Linotype", serif';
-    ctx.textAlign = 'left';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(`COLUMN ${ROMAN_COLS[rod.index]} · INSPECT`, cx + 11, cy + 16);
-
-    ctx.strokeStyle = 'rgba(235, 198, 122, 0.24)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(cx + 10, cy + 28);
-    ctx.lineTo(cx + cardW - 10, cy + 28);
-    ctx.stroke();
-
-    const rows = [
-      ['Target', String(rod.target), '#ffe8a8'],
-      ['Current Sum', String(val), isBalanced ? '#8affd4' : diff < 0 ? '#ffb096' : '#fff5de'],
-      ['Delta', isBalanced ? 'BALANCED ✓' : diff > 0 ? `NEED +${diff}` : `OVER ${diff}`, isBalanced ? '#8affd4' : diff < 0 ? '#ff9d7d' : '#fce5ab'],
-      ['Heaven (5)', `${rod.heavenActive ? 1 : 0} × 5 = ${rod.heavenActive ? 5 : 0}`, '#f7be72'],
-      ['Earth (1)', `${rod.earthActive} × 1 = ${rod.earthActive}`, '#72e3d4'],
-    ];
-
-    rows.forEach(([k, v, col], idx) => {
-      const ry = cy + 43 + idx * 16;
-      ctx.fillStyle = 'rgba(248, 236, 212, 0.72)';
-      ctx.font = '600 10.5px "Segoe UI", system-ui, sans-serif';
-      ctx.textAlign = 'left';
-      ctx.fillText(k, cx + 11, ry);
-
-      ctx.fillStyle = col;
-      ctx.font = '800 10.5px "Segoe UI", system-ui, sans-serif';
-      ctx.textAlign = 'right';
-      ctx.fillText(v, cx + cardW - 11, ry);
-    });
-
-    ctx.restore();
-  }
-
-  function drawCrabsAndPearls() {
-    // Floating Amber Wind-Tokens (+5s)
-    for (const p of state.pearls) {
-      ctx.save();
-      ctx.translate(p.x, p.y);
-      const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, p.r + 16);
-      glow.addColorStop(0, 'rgba(255, 240, 165, 0.78)');
-      glow.addColorStop(1, 'rgba(255, 240, 165, 0)');
-      ctx.fillStyle = glow;
-      ctx.beginPath();
-      ctx.arc(0, 0, p.r + 16, 0, Math.PI * 2);
-      ctx.fill();
-
-      const shell = ctx.createRadialGradient(-5, -6, 2, 0, 0, p.r);
-      shell.addColorStop(0, '#fffdf2');
-      shell.addColorStop(0.55, '#ffe082');
-      shell.addColorStop(1, '#c98820');
-      ctx.fillStyle = shell;
-      ctx.beginPath();
-      ctx.arc(0, 0, p.r, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#fff5cf';
-      ctx.lineWidth = 2;
-      ctx.stroke();
-
-      ctx.fillStyle = '#472508';
-      ctx.font = '900 11px "Segoe UI", system-ui, sans-serif';
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText('+5s', 0, 1);
       ctx.restore();
     }
 
-    // Copper Clockwork Sky-Beetles (hazards crawling winch cables)
-    for (const c of state.crabs) {
+    function drawWoodenAbacusFrame() {
+      // Upper harbour suspension cables & corner winch drums
       ctx.save();
-      ctx.translate(c.x, c.y);
-
-      const wiggle = Math.sin(c.phase) * 0.14;
-      ctx.rotate(wiggle);
-
-      ctx.save();
-      ctx.rotate(-wiggle);
-      ctx.strokeStyle = 'rgba(255, 110, 82, 0.45)';
-      ctx.lineWidth = 2;
-      ctx.setLineDash([5, 5]);
+      ctx.strokeStyle = '#563920';
+      ctx.lineWidth = 6;
       ctx.beginPath();
-      ctx.moveTo(0, 0);
-      ctx.lineTo(0, BEAM_Y + BEAM_H * 0.5 - c.y);
+      ctx.moveTo(FRAME_X + 26, FRAME_Y - 10);
+      ctx.lineTo(FRAME_X + 26, -120);
+      ctx.moveTo(FRAME_X + FRAME_W - 26, FRAME_Y - 10);
+      ctx.lineTo(FRAME_X + FRAME_W - 26, -120);
+      ctx.stroke();
+      ctx.restore();
+
+      // Heavy timber anchor chains hanging below the bridge into clouds
+      ctx.save();
+      ctx.strokeStyle = 'rgba(72, 52, 34, 0.72)';
+      ctx.lineWidth = 4;
+      ctx.setLineDash([7, 5]);
+      ctx.beginPath();
+      ctx.moveTo(FRAME_X + 42, RAIL_Y + 24);
+      ctx.lineTo(FRAME_X + 34, RAIL_Y + 140);
+      ctx.moveTo(FRAME_X + FRAME_W - 42, RAIL_Y + 24);
+      ctx.lineTo(FRAME_X + FRAME_W - 34, RAIL_Y + 140);
       ctx.stroke();
       ctx.setLineDash([]);
       ctx.restore();
 
-      // Fluttering brass clockwork wings
-      const wingFlap = Math.sin(state.time * 28 + c.id) * 0.25;
-      ctx.fillStyle = 'rgba(255, 240, 198, 0.65)';
+      // Drop shadow beneath wooden abacus frame
       ctx.save();
-      ctx.rotate(-0.4 + wingFlap);
-      ctx.beginPath();
-      ctx.ellipse(-18, -2, 11, 5, -0.3, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-      ctx.save();
-      ctx.rotate(0.4 - wingFlap);
-      ctx.beginPath();
-      ctx.ellipse(18, -2, 11, 5, 0.3, 0, Math.PI * 2);
+      ctx.shadowColor = 'rgba(20, 32, 48, 0.48)';
+      ctx.shadowBlur = 34;
+      ctx.shadowOffsetY = 18;
+      roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
+      const outerWood = ctx.createLinearGradient(0, FRAME_Y - 20, 0, FRAME_Y + FRAME_H + 20);
+      outerWood.addColorStop(0, PAL.cedarHi);
+      outerWood.addColorStop(0.28, PAL.cedarMid);
+      outerWood.addColorStop(0.75, PAL.walnutMid);
+      outerWood.addColorStop(1, PAL.walnutDark);
+      ctx.fillStyle = outerWood;
       ctx.fill();
       ctx.restore();
 
-      // Copper armored carapace
-      const cg = ctx.createRadialGradient(-4, -5, 2, 0, 0, 17);
-      cg.addColorStop(0, '#ff9c7d');
-      cg.addColorStop(0.55, '#d64c33');
-      cg.addColorStop(1, '#751c12');
-      ctx.fillStyle = cg;
+      // Subtle hand-carved wood grain streaks along top/bottom timber rails
+      ctx.save();
       ctx.beginPath();
-      ctx.ellipse(0, 0, 16, 13, 0, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.strokeStyle = '#ffd5a8';
-      ctx.lineWidth = 1.6;
+      roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
+      ctx.clip();
+      ctx.strokeStyle = 'rgba(30, 14, 6, 0.22)';
+      ctx.lineWidth = 1.4;
+      for (const g of state.woodGrain) {
+        const gy = FRAME_Y - 18 + g.offset * (FRAME_H + 36);
+        ctx.globalAlpha = g.alpha;
+        ctx.beginPath();
+        ctx.moveTo(FRAME_X - 20, gy);
+        ctx.quadraticCurveTo(FRAME_X + FRAME_W * 0.5, gy + g.wave, FRAME_X + FRAME_W + 20, gy);
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Sunlit bevel & brass frame trim
+      roundRectPath(FRAME_X - 20, FRAME_Y - 20, FRAME_W + 40, FRAME_H + 40, 22);
+      ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffeb9e' : '#dca852';
+      ctx.lineWidth = 3;
       ctx.stroke();
 
-      ctx.fillStyle = '#fff5b8';
-      ctx.beginPath();
-      ctx.arc(-5, -3 * -c.dir, 2.5, 0, Math.PI * 2);
-      ctx.arc(5, -3 * -c.dir, 2.5, 0, Math.PI * 2);
+      // Inner warm slate-navy chalk recess for crisp puzzle readability
+      roundRectPath(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 12);
+      const cavity = ctx.createLinearGradient(0, FRAME_Y, 0, FRAME_Y + FRAME_H);
+      cavity.addColorStop(0, 'rgba(31, 46, 62, 0.94)');
+      cavity.addColorStop(0.5, 'rgba(23, 35, 49, 0.94)');
+      cavity.addColorStop(1, 'rgba(18, 28, 40, 0.96)');
+      ctx.fillStyle = cavity;
       ctx.fill();
+
+      // Subtle numerical ledger hairlines inside backing
+      ctx.save();
+      ctx.strokeStyle = 'rgba(248, 232, 198, 0.06)';
+      ctx.lineWidth = 1;
+      for (let y = FRAME_Y + 40; y < FRAME_Y + FRAME_H - 12; y += 38) {
+        ctx.beginPath();
+        ctx.moveTo(FRAME_X + 10, y);
+        ctx.lineTo(FRAME_X + FRAME_W - 10, y);
+        ctx.stroke();
+      }
       ctx.restore();
-    }
-  }
 
-  function drawHarpoonAndRail() {
-    // Brass track rail atop the wooden winch bridge
-    const railW = FRAME_W + 26;
-    const railX = FRAME_X - 13;
-    roundRectPath(railX, RAIL_Y - 5, railW, 10, 5);
-    const rg = ctx.createLinearGradient(0, RAIL_Y - 5, 0, RAIL_Y + 5);
-    rg.addColorStop(0, '#f2d492');
-    rg.addColorStop(0.5, '#8c5c1e');
-    rg.addColorStop(1, '#44250b');
-    ctx.fillStyle = rg;
-    ctx.fill();
+      ctx.strokeStyle = 'rgba(12, 8, 5, 0.72)';
+      ctx.lineWidth = 3.2;
+      roundRectPath(FRAME_X, FRAME_Y, FRAME_W, FRAME_H, 12);
+      ctx.stroke();
 
-    for (let i = 0; i < NUM_RODS; i++) {
-      ctx.beginPath();
-      ctx.arc(ROD_XS[i], RAIL_Y, 4.8, 0, Math.PI * 2);
-      ctx.fillStyle = i === state.selectedRod ? '#fff2bd' : '#a87830';
-      ctx.fill();
-    }
+      // Side brass corner gussets with rivets
+      const corners = [
+        [FRAME_X - 5, FRAME_Y - 5],
+        [FRAME_X + FRAME_W + 5, FRAME_Y - 5],
+        [FRAME_X - 5, FRAME_Y + FRAME_H + 5],
+        [FRAME_X + FRAME_W + 5, FRAME_Y + FRAME_H + 5],
+      ];
+      for (const [cx, cy] of corners) {
+        ctx.beginPath();
+        ctx.arc(cx, cy, 8, 0, Math.PI * 2);
+        const rg = ctx.createRadialGradient(cx - 2, cy - 2, 1, cx, cy, 8);
+        rg.addColorStop(0, '#fff3c4');
+        rg.addColorStop(0.55, '#c9933c');
+        rg.addColorStop(1, '#683f12');
+        ctx.fillStyle = rg;
+        ctx.fill();
+      }
 
-    const cx = state.carriageX;
-    const cy = RAIL_Y + state.carriageRecoil * 0.45;
-    const aimTargetX = state.harpoon ? state.harpoon.x : ROD_XS[state.selectedRod];
-    const aimTargetY = state.harpoon ? state.harpoon.y : BEAM_Y + 14;
-    const aimAngle = Math.atan2(aimTargetY - (cy - 24), aimTargetX - cx) + Math.PI * 0.5;
-    const barrelAngle = state.harpoon ? aimAngle * 0.65 : 0;
+      // Active column spotlight
+      const activeRod = state.rods[state.selectedRod];
+      if (activeRod && state.phase === 'playing') {
+        const gx = activeRod.x;
+        const cg = ctx.createLinearGradient(gx - 48, 0, gx + 48, 0);
+        cg.addColorStop(0, 'rgba(255, 232, 174, 0)');
+        cg.addColorStop(0.5, state.overdriveTimer > 0 ? 'rgba(255, 224, 122, 0.16)' : 'rgba(255, 232, 174, 0.1)');
+        cg.addColorStop(1, 'rgba(255, 232, 174, 0)');
+        ctx.fillStyle = cg;
+        ctx.fillRect(gx - 48, FRAME_Y + 2, 96, FRAME_H - 4);
+      }
 
-    // Live braided winch tether cable attached directly to any dragged bead (with tension color & transfer arc!)
-    if (state.drag && state.drag.moved) {
-      const dr = state.rods[state.drag.rod];
-      if (dr) {
-        const beadY = state.drag.kind === 'heaven' ? dr.heavenY : dr.earthY[state.drag.index];
-        const over = state.drag.overStretch || 0;
-        const strained = over > 16;
-        const jitter = strained ? Math.sin(state.time * 75) * Math.min(5, over * 0.1) : 0;
-        const tetherCol = strained ? '#ff9d70' : '#ffe588';
+      // Dual spinning corner Master Winch Pulley Drums (interactive!)
+      const hovLeftW = state.hoverTarget && state.hoverTarget.type === 'master_winch' && state.hoverTarget.side === 'left';
+      const hovRightW = state.hoverTarget && state.hoverTarget.type === 'master_winch' && state.hoverTarget.side === 'right';
+      drawPulleyWheel(FRAME_X - 18, FRAME_Y - 16, hovLeftW ? 17.5 : 15, state.winchAngle);
+      drawPulleyWheel(FRAME_X + FRAME_W + 18, FRAME_Y - 16, hovRightW ? 17.5 : 15, -state.winchAngle);
 
-        // Main braided tether from carriage winch drum up to bead
-        drawBraidedTether(cx, cy - 22, dr.x, beadY, jitter, state.time * 40, strained ? 1.0 : 0.92, tetherCol, 3.0);
+      if (hovLeftW || hovRightW) {
+        ctx.save();
+        ctx.fillStyle = '#fff3ca';
+        ctx.font = '800 10px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(hovLeftW ? 'HOIST +1' : 'CLEAR 0', hovLeftW ? FRAME_X - 18 : FRAME_X + FRAME_W + 18, FRAME_Y - 40);
+        ctx.restore();
+      }
 
-        // Cross-column value transfer preview arc when dragged sideways onto another column!
-        if (state.drag.targetRod !== state.drag.rod) {
-          const valid = canTransferBead(state.drag.rod, state.drag.targetRod, state.drag.kind);
-          const tx = ROD_XS[state.drag.targetRod];
-          const previewCol = valid ? '#7effcf' : '#ff8a6b';
-          drawBraidedTether(dr.x, beadY, tx, beadY, valid ? 3 : 6, state.time * 28, 0.72, previewCol, 2.6);
+      // Numerical Columns: designated brass stops, vibrating winch cables & interactive pulleys
+      for (let i = 0; i < NUM_RODS; i++) {
+        const rx = ROD_XS[i];
+        const rod = state.rods[i];
+        const isActive = i === state.selectedRod && state.phase === 'playing';
+        const isDraggedCol = state.drag && state.drag.rod === i;
+        const isTransferTarget = state.drag && state.drag.moved && state.drag.targetRod === i && i !== state.drag.rod;
+        const vibAmp = state.colCableAmp[i] || 0;
+        const vibWave = vibAmp * Math.sin(state.colCablePhase[i] || 0);
 
+        // Vibrating / Unstable / Snapped flanking vertical winch-tether cables!
+        const isUnstable = rod.unstableTimer > 0;
+        const isSnapped = rod.snappedTimer > 0;
+        ctx.save();
+        ctx.strokeStyle = isSnapped
+          ? 'rgba(255, 112, 86, 0.92)'
+          : isUnstable
+            ? `rgba(255, 186, 98, ${0.65 + Math.sin(state.time * 18) * 0.25})`
+            : isDraggedCol
+              ? (state.drag.overStretch > 20 ? 'rgba(255, 138, 102, 0.92)' : 'rgba(255, 228, 128, 0.82)')
+              : isTransferTarget
+                ? 'rgba(130, 255, 210, 0.8)'
+                : isActive
+                  ? 'rgba(246, 214, 152, 0.42)'
+                  : 'rgba(235, 204, 146, 0.22)';
+        ctx.lineWidth = isSnapped || isUnstable || isDraggedCol || isTransferTarget ? 2.3 : 1.25;
+        const midCableY = FRAME_Y + FRAME_H * 0.5;
+        for (const offset of [-14, 14]) {
+          if (isSnapped) {
+            // Separated frayed whipping cable ends!
+            const whip = Math.sin(state.time * 24 + offset) * 7;
+            ctx.beginPath();
+            ctx.moveTo(rx + offset, FRAME_Y + 2);
+            ctx.quadraticCurveTo(rx + offset + whip, FRAME_Y + 70, rx + offset - whip * 0.7, BEAM_Y - 12);
+            ctx.moveTo(rx + offset, FRAME_Y + FRAME_H - 2);
+            ctx.quadraticCurveTo(rx + offset - whip, EARTH_BOTTOM - 60, rx + offset + whip * 0.7, BEAM_BOTTOM + 22);
+            ctx.stroke();
+          } else {
+            const jitter = isUnstable ? Math.sin(state.time * 32 + offset + i) * 3.2 : 0;
+            ctx.beginPath();
+            ctx.moveTo(rx + offset, FRAME_Y + 2);
+            ctx.quadraticCurveTo(rx + offset + vibWave + jitter, midCableY, rx + offset, FRAME_Y + FRAME_H - 2);
+            ctx.stroke();
+          }
+        }
+        ctx.restore();
+
+        // Cable status badges (UNSTABLE wear bar / SNAPPED countdown)
+        if (isSnapped) {
           ctx.save();
-          ctx.fillStyle = previewCol;
-          ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+          ctx.fillStyle = 'rgba(110, 28, 18, 0.9)';
+          roundRectPath(rx - 38, BEAM_Y - 26, 76, 17, 8);
+          ctx.fill();
+          ctx.strokeStyle = '#ff9878';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#ffe5d8';
+          ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText(valid ? `MOVE ${state.drag.kind === 'heaven' ? 5 : 1}` : 'FULL', (dr.x + tx) * 0.5, beadY - 18);
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`SNAP ${rod.snappedTimer.toFixed(1)}s`, rx, BEAM_Y - 17.5);
+          ctx.restore();
+        } else if (isUnstable) {
+          ctx.save();
+          roundRectPath(rx - 34, FRAME_Y + 12, 68, 5, 3);
+          ctx.fillStyle = 'rgba(36, 20, 12, 0.8)';
+          ctx.fill();
+          ctx.fillStyle = rod.cableWear > 0.65 ? '#ff7d5e' : '#ffbf69';
+          roundRectPath(rx - 34, FRAME_Y + 12, Math.max(4, 68 * (1 - rod.cableWear)), 5, 3);
+          ctx.fill();
           ctx.restore();
         }
 
-        // Brass grappling clamp ring on dragged bead
-        ctx.save();
-        ctx.beginPath();
-        ctx.arc(dr.x, beadY, strained ? 9 : 7.5, 0, Math.PI * 2);
-        ctx.fillStyle = strained ? 'rgba(255, 138, 96, 0.35)' : 'rgba(255, 240, 180, 0.35)';
+        // Main carved hardwood/brass rod
+        const rGrad = ctx.createLinearGradient(rx - 6, 0, rx + 6, 0);
+        if (rod.locked || rod.balanced) {
+          rGrad.addColorStop(0, '#2d7c64');
+          rGrad.addColorStop(0.45, '#b8ffe3');
+          rGrad.addColorStop(1, '#1d5342');
+        } else if (isActive) {
+          rGrad.addColorStop(0, '#a06f28');
+          rGrad.addColorStop(0.45, '#fff0c4');
+          rGrad.addColorStop(1, '#6d4714');
+        } else {
+          rGrad.addColorStop(0, '#6a411a');
+          rGrad.addColorStop(0.45, '#dfb86c');
+          rGrad.addColorStop(1, '#4c2c10');
+        }
+        ctx.fillStyle = rGrad;
+        ctx.fillRect(rx - 5, FRAME_Y + 1, 10, FRAME_H - 2);
+
+        // Subtle brass detent notch rings showing EVERY designated resting position!
+        ctx.strokeStyle = 'rgba(255, 236, 184, 0.28)';
+        ctx.lineWidth = 1.4;
+        for (const dy of [heavenRestY(false), heavenRestY(true)]) {
+          ctx.beginPath();
+          ctx.moveTo(rx - 10, dy);
+          ctx.lineTo(rx + 10, dy);
+          ctx.stroke();
+        }
+        for (let k = 0; k < EARTH_COUNT; k++) {
+          for (const activeFlag of [true, false]) {
+            const dy = earthRestY(k, activeFlag);
+            ctx.beginPath();
+            ctx.moveTo(rx - 8, dy);
+            ctx.lineTo(rx + 8, dy);
+            ctx.stroke();
+          }
+        }
+
+        // Jam flash warning wash
+        if (rod.jamFlash > 0) {
+          ctx.fillStyle = `rgba(255, 92, 68, ${rod.jamFlash * 0.28})`;
+          ctx.fillRect(rx - 44, FRAME_Y + 2, 88, FRAME_H - 4);
+        }
+
+        // Animated tension shimmer pips on active column cables
+        if (isActive || isDraggedCol) {
+          ctx.save();
+          ctx.fillStyle = isDraggedCol ? '#fff0aa' : 'rgba(255, 232, 160, 0.55)';
+          const dir = state.drag && state.drag.moved ? Math.sign(state.drag.currY - state.drag.startY) || -1 : -1;
+          for (let t = 0; t < 3; t++) {
+            const phase = ((state.time * 0.9 * dir + t / 3) % 1 + 1) % 1;
+            const pyDot = FRAME_Y + 12 + phase * (FRAME_H - 24);
+            ctx.beginPath();
+            ctx.arc(rx - 14, pyDot, 1.9, 0, Math.PI * 2);
+            ctx.arc(rx + 14, pyDot, 1.9, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        // Interactive per-column spinning pulley wheel at top frame rail!
+        const hovPulley = state.hoverTarget && state.hoverTarget.type === 'col_pulley' && state.hoverTarget.rod === i;
+        if (hovPulley || isTransferTarget) {
+          ctx.beginPath();
+          ctx.arc(rx, FRAME_Y - 1, 13.5, 0, Math.PI * 2);
+          ctx.fillStyle = isTransferTarget ? 'rgba(116, 255, 206, 0.28)' : 'rgba(255, 232, 152, 0.34)';
+          ctx.fill();
+          if (hovPulley) {
+            ctx.fillStyle = '#fff5cf';
+            ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText('WINCH ▲', rx, FRAME_Y - 18);
+          }
+        }
+        drawPulleyWheel(rx, FRAME_Y - 1, hovPulley ? 10.5 : 8.5, state.colPulleyAngles[i] || 0);
+
+        // Carved inlaid column footer odometer plaque (click to INSPECT numerical column!)
+        const colSum = rodValue(rod);
+        const colMatch = colSum === rod.target;
+        const hovPlaque = state.hoverTarget && state.hoverTarget.type === 'inspect_plaque' && state.hoverTarget.rod === i;
+        const isInspected = state.inspectCol === i;
+        const pw = 76;
+        const ph = 20;
+        const py = FRAME_Y + FRAME_H + 1;
+        roundRectPath(rx - pw * 0.5, py, pw, ph, 10);
+        ctx.fillStyle = rod.locked
+          ? '#145947'
+          : colMatch
+            ? '#1c6c52'
+            : colSum > rod.target
+              ? '#6c2419'
+              : '#1e2a36';
         ctx.fill();
-        ctx.strokeStyle = tetherCol;
-        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = isInspected
+          ? '#fff3b8'
+          : rod.locked || colMatch
+            ? '#7effcf'
+            : colSum > rod.target
+              ? '#ff9475'
+              : hovPlaque
+                ? '#fff0b8'
+                : isActive
+                  ? '#fce5ab'
+                  : 'rgba(220, 168, 82, 0.72)';
+        ctx.lineWidth = isInspected || hovPlaque ? 2.4 : isActive ? 1.9 : 1.3;
         ctx.stroke();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillStyle = 'rgba(248, 232, 198, 0.75)';
+        ctx.font = '700 10px Georgia, "Palatino Linotype", serif';
+        ctx.fillText(`${ROMAN_COLS[i]} :`, rx - 13, py + 10.5);
+        ctx.fillStyle = rod.locked || colMatch ? '#dfffef' : colSum > rod.target ? '#ffc9ba' : '#fff5de';
+        ctx.font = '800 12.5px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(String(colSum), rx + 12, py + 10.5);
+
+        if (hovPlaque && !isInspected) {
+          ctx.fillStyle = '#ffe9a6';
+          ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
+          ctx.fillText('INSPECT', rx, py + ph + 9);
+        }
+      }
+
+      // Repositioning Challenge golden arc linking source & destination columns!
+      if (state.phase === 'playing' && state.repositionChallenge) {
+        const rc = state.repositionChallenge;
+        const sRod = state.rods[rc.src];
+        const dRod = state.rods[rc.dst];
+        if (sRod && dRod) {
+          const arcY = BEAM_BOTTOM + 22;
+          drawBraidedTether(sRod.x, arcY, dRod.x, arcY, 4 + Math.sin(state.time * 8) * 2, state.time * 10, 0.72, '#ffe98a', 2.4);
+          ctx.save();
+          const mx = (sRod.x + dRod.x) * 0.5;
+          roundRectPath(mx - 44, arcY - 22, 88, 16, 8);
+          ctx.fillStyle = 'rgba(56, 36, 14, 0.88)';
+          ctx.fill();
+          ctx.strokeStyle = '#ffe588';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#fff3c4';
+          ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const dir = rc.dst > rc.src ? '→' : '←';
+          ctx.fillText(`SHIFT ${dir} ${rc.timer.toFixed(0)}s`, mx, arcY - 14);
+          ctx.restore();
+        }
+      }
+
+      // Carved Mahogany & Brass Reckoning Beam
+      ctx.save();
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.5)';
+      ctx.shadowBlur = 10;
+      ctx.shadowOffsetY = 4;
+      const beamGrad = ctx.createLinearGradient(0, BEAM_Y, 0, BEAM_BOTTOM);
+      beamGrad.addColorStop(0, '#f4d998');
+      beamGrad.addColorStop(0.24, '#c28a38');
+      beamGrad.addColorStop(0.76, '#6e4016');
+      beamGrad.addColorStop(1, '#3b1e0a');
+      ctx.fillStyle = beamGrad;
+      ctx.fillRect(FRAME_X - 8, BEAM_Y, FRAME_W + 16, BEAM_H);
+      ctx.restore();
+
+      ctx.strokeStyle = 'rgba(255, 240, 196, 0.56)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.moveTo(FRAME_X - 6, BEAM_Y + 1.5);
+      ctx.lineTo(FRAME_X + FRAME_W + 6, BEAM_Y + 1.5);
+      ctx.stroke();
+
+      // Crisp numerical tally window inside beam for every column
+      for (let i = 0; i < NUM_RODS; i++) {
+        const rod = state.rods[i];
+        const val = rodValue(rod);
+        const isMatch = val === rod.target;
+        const bw = 44;
+        const bh = 22;
+
+        roundRectPath(rod.x - bw * 0.5, BEAM_Y + 4, bw, bh, 11);
+        ctx.fillStyle = rod.locked
+          ? '#145947'
+          : isMatch
+            ? '#1d6f55'
+            : val > rod.target
+              ? '#72261b'
+              : '#182430';
+        ctx.fill();
+        ctx.strokeStyle = rod.locked
+          ? '#86ffd1'
+          : val > rod.target
+            ? '#ff9375'
+            : '#e8c474';
+        ctx.lineWidth = 1.9;
+        ctx.stroke();
+
+        ctx.fillStyle = rod.locked ? '#e3fff4' : val > rod.target ? '#ffc9ba' : '#fff5de';
+        ctx.font = '800 13.5px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(String(val), rod.x, BEAM_Y + 15.5);
+      }
+
+      // Timber Main Winch Bridge supporting the lower rail
+      drawWoodenDeck(FRAME_X - 36, RAIL_Y + 5, FRAME_W + 72, 16);
+      drawGuardRail(FRAME_X - 34, FRAME_X + 6, RAIL_Y + 5, true);
+      drawGuardRail(FRAME_X + FRAME_W - 6, FRAME_X + FRAME_W + 34, RAIL_Y + 5, true);
+    }
+
+    function drawMedallions() {
+      // Subtle carved Target Ledger brass backing rail spanning all 5 target medallions
+      const balCount = state.rods.filter((r) => rodValue(r) === r.target).length;
+      const allBal = balCount === state.rods.length && state.rods.length > 0;
+      roundRectPath(FRAME_X + 12, MEDALLION_Y - 12, FRAME_W - 24, 24, 12);
+      ctx.fillStyle = allBal ? 'rgba(20, 89, 71, 0.72)' : 'rgba(54, 32, 18, 0.62)';
+      ctx.fill();
+      ctx.strokeStyle = allBal ? '#8effd2' : 'rgba(235, 198, 122, 0.52)';
+      ctx.lineWidth = allBal ? 2.2 : 1.3;
+      ctx.stroke();
+
+      // Small crisp TARGET header tag on left edge of ledger bar
+      ctx.save();
+      ctx.fillStyle = allBal ? '#d4ffec' : '#fce5ab';
+      ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(allBal ? 'LOCKED' : 'LEDGER', FRAME_X + 34, MEDALLION_Y);
+      ctx.fillText(`${balCount}/${NUM_RODS}`, FRAME_X + FRAME_W - 34, MEDALLION_Y);
+      ctx.restore();
+
+      for (let i = 0; i < NUM_RODS; i++) {
+        const rod = state.rods[i];
+        const val = rodValue(rod);
+        const isBalanced = val === rod.target;
+        const diff = rod.target - val;
+        const mx = rod.x;
+        const my = MEDALLION_Y;
+        const isSurge = i === state.surgeRod && !isBalanced && !rod.locked;
+        const isSelected = i === state.selectedRod && state.phase === 'playing';
+        const r = isSelected ? 27 : 25;
+
+        // Brass neck pedestal joining frame
+        ctx.fillStyle = isBalanced || rod.locked ? '#2f9b76' : '#996b27';
+        ctx.fillRect(mx - 6, my + 12, 12, FRAME_Y - my - 10);
+
+        if (isSurge) {
+          const pulse = 0.5 + 0.3 * Math.sin(state.time * 7);
+          ctx.beginPath();
+          ctx.arc(mx, my, r + 9, 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(255, 224, 110, ${pulse * 0.45})`;
+          ctx.fill();
+        } else if (rod.lockFlash > 0) {
+          ctx.beginPath();
+          ctx.arc(mx, my, r + 10 * (1 - rod.lockFlash * 0.3), 0, Math.PI * 2);
+          ctx.fillStyle = `rgba(104, 255, 200, ${rod.lockFlash * 0.5})`;
+          ctx.fill();
+        }
+
+        ctx.save();
+        ctx.shadowColor = 'rgba(20, 28, 40, 0.45)';
+        ctx.shadowBlur = 10;
+        ctx.shadowOffsetY = 4;
+        ctx.beginPath();
+        ctx.arc(mx, my, r, 0, Math.PI * 2);
+        const bezel = ctx.createRadialGradient(mx - 7, my - 8, 3, mx, my, r);
+        if (rod.locked || isBalanced) {
+          bezel.addColorStop(0, '#a6ffdc');
+          bezel.addColorStop(0.55, '#2fa880');
+          bezel.addColorStop(1, '#14523d');
+        } else if (isSurge) {
+          bezel.addColorStop(0, '#fff7c7');
+          bezel.addColorStop(0.55, '#f0b843');
+          bezel.addColorStop(1, '#8c5612');
+        } else if (diff < 0) {
+          bezel.addColorStop(0, '#ffc7b8');
+          bezel.addColorStop(0.55, '#d45f45');
+          bezel.addColorStop(1, '#6e2315');
+        } else {
+          bezel.addColorStop(0, '#fff2c8');
+          bezel.addColorStop(0.55, '#c9933c');
+          bezel.addColorStop(1, '#6b4114');
+        }
+        ctx.fillStyle = bezel;
+        ctx.fill();
+        ctx.restore();
+
+        // Inner ivory parchment dial (ALWAYS keeps target numeral visible; check badge when balanced!)
+        ctx.beginPath();
+        ctx.arc(mx, my, r - 4.5, 0, Math.PI * 2);
+        ctx.fillStyle = rod.locked ? '#114d3b' : isBalanced ? '#165e47' : PAL.parchment;
+        ctx.fill();
+
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        if (rod.locked) {
+          ctx.strokeStyle = '#c4ffe6';
+          ctx.lineWidth = 3.6;
+          ctx.lineCap = 'round';
+          ctx.lineJoin = 'round';
+          ctx.beginPath();
+          ctx.moveTo(mx - 8, my + 1);
+          ctx.lineTo(mx - 2, my + 7);
+          ctx.lineTo(mx + 9, my - 6);
+          ctx.stroke();
+        } else if (isBalanced) {
+          ctx.fillStyle = '#e0fff2';
+          ctx.font = '800 20px Georgia, "Palatino Linotype", serif';
+          ctx.fillText(String(rod.target), mx - 4, my + 1);
+          ctx.fillStyle = '#86ffd1';
+          ctx.font = '900 11px "Segoe UI", system-ui, sans-serif';
+          ctx.fillText('✓', mx + 10, my - 6);
+        } else {
+          ctx.fillStyle = isSurge ? '#7a3d00' : PAL.inkWarm;
+          ctx.font = '800 22px Georgia, "Palatino Linotype", serif';
+          ctx.fillText(String(rod.target), mx, my + 1);
+        }
+
+        // Live delta pill floating cleanly right above each medallion during play
+        if (state.phase === 'playing') {
+          const label = isBalanced ? 'BALANCED' : diff > 0 ? `+${diff}` : String(diff);
+          ctx.fillStyle = isBalanced ? '#8fffd4' : diff > 0 ? '#ffe8a8' : '#ffb096';
+          ctx.font = '900 9.5px "Segoe UI", system-ui, sans-serif';
+          ctx.fillText(label, mx, my - r - 8);
+        } else if (isSurge) {
+          ctx.fillStyle = '#fff0a4';
+          ctx.font = '900 10px "Segoe UI", system-ui, sans-serif';
+          ctx.fillText('×2', mx, my - r - 8);
+        }
+      }
+    }
+
+    function drawSorobanBead(x, y, rx, ry, kind, isActive, isHovered, isLocked, squash = 0) {
+      const sx = 1 + squash * 0.14;
+      const sy = 1 - squash * 0.18;
+
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.scale(sx, sy);
+
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+      ctx.shadowBlur = isActive ? 10 : 6;
+      ctx.shadowOffsetY = 4;
+
+      // Hand-turned biconical wooden Soroban bead
+      ctx.beginPath();
+      ctx.moveTo(-rx, 0);
+      ctx.lineTo(-rx * 0.56, -ry);
+      ctx.lineTo(rx * 0.56, -ry);
+      ctx.lineTo(rx, 0);
+      ctx.lineTo(rx * 0.56, ry);
+      ctx.lineTo(-rx * 0.56, ry);
+      ctx.closePath();
+
+      const grad = ctx.createLinearGradient(0, -ry, 0, ry);
+      if (isLocked) {
+        grad.addColorStop(0, kind === 'heaven' ? '#fff3be' : '#baffe5');
+        grad.addColorStop(0.45, kind === 'heaven' ? '#e8b04d' : '#3ac99d');
+        grad.addColorStop(1, kind === 'heaven' ? '#8c5a18' : '#16634d');
+      } else if (kind === 'heaven') {
+        grad.addColorStop(0, isActive ? '#ffe4a2' : '#f7be72');
+        grad.addColorStop(0.48, isActive ? '#eb8f34' : '#c86c22');
+        grad.addColorStop(1, isActive ? '#96400a' : '#6e320b');
+      } else {
+        grad.addColorStop(0, isActive ? '#96f7e8' : '#58d1c2');
+        grad.addColorStop(0.48, isActive ? '#2ebca8' : '#238a80');
+        grad.addColorStop(1, isActive ? '#126960' : '#0f4c49');
+      }
+      ctx.fillStyle = grad;
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+
+      // Facet rim
+      ctx.strokeStyle = isHovered
+        ? '#fff9dc'
+        : isActive
+          ? 'rgba(255, 245, 214, 0.78)'
+          : 'rgba(255, 245, 214, 0.34)';
+      ctx.lineWidth = isHovered ? 2.6 : 1.5;
+      ctx.stroke();
+
+      // Turned lacquer ridge highlight
+      ctx.beginPath();
+      ctx.moveTo(-rx * 0.74, -ry * 0.14);
+      ctx.lineTo(rx * 0.74, -ry * 0.14);
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.32)';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Crisp inlaid numeral
+      ctx.fillStyle = isActive ? '#fffdf5' : 'rgba(255, 250, 238, 0.88)';
+      ctx.font = kind === 'heaven'
+        ? '900 16px Georgia, "Palatino Linotype", serif'
+        : '800 13px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(kind === 'heaven' ? '5' : '1', 0, 1);
+
+      ctx.restore();
+    }
+
+    function drawBeads() {
+      for (let i = 0; i < NUM_RODS; i++) {
+        const rod = state.rods[i];
+        const isSelectedCol = i === state.selectedRod && state.phase === 'playing';
+        const isSelHeaven = isSelectedCol && state.selectedBead.kind === 'heaven';
+        const hovHeaven =
+          state.hoverTarget &&
+          state.hoverTarget.type === 'heaven' &&
+          state.hoverTarget.rod === i;
+        const dragHeaven =
+          state.drag && state.drag.rod === i && state.drag.kind === 'heaven' && state.drag.moved;
+
+        if (isSelHeaven || dragHeaven) {
+          drawSelectedBeadReticle(rod.x, rod.heavenY, BEAD_RX + 10, BEAD_RY_HEAVEN + 6, dragHeaven);
+        }
+        drawSorobanBead(
+          rod.x,
+          rod.heavenY,
+          BEAD_RX + (dragHeaven ? 7 : hovHeaven ? 5.5 : 4),
+          BEAD_RY_HEAVEN + (dragHeaven ? 1.5 : 0),
+          'heaven',
+          rod.heavenActive,
+          hovHeaven || isSelHeaven,
+          rod.locked || rod.balanced,
+          rod.heavenSquash
+        );
+
+        for (let b = 0; b < EARTH_COUNT; b++) {
+          const isActive = b < rod.earthActive;
+          const isSelEarth = isSelectedCol && state.selectedBead.kind === 'earth' && state.selectedBead.index === b;
+          const hovEarth =
+            state.hoverTarget &&
+            state.hoverTarget.type === 'earth_bead' &&
+            state.hoverTarget.rod === i &&
+            state.hoverTarget.index === b;
+          const dragEarth =
+            state.drag && state.drag.rod === i && state.drag.kind === 'earth' && state.drag.index === b && state.drag.moved;
+
+          if (isSelEarth || dragEarth) {
+            drawSelectedBeadReticle(rod.x, rod.earthY[b], BEAD_RX + 7, BEAD_RY_EARTH + 6, dragEarth);
+          }
+          drawSorobanBead(
+            rod.x,
+            rod.earthY[b],
+            BEAD_RX + (dragEarth ? 3 : hovEarth ? 1.5 : 0),
+            BEAD_RY_EARTH + (dragEarth ? 1.2 : 0),
+            'earth',
+            isActive,
+            hovEarth || isSelEarth,
+            rod.locked || rod.balanced,
+            rod.earthSquash[b]
+          );
+        }
+      }
+
+      if (state.phase === 'playing' && state.tutorialHintActive) {
+        const r = state.rods.find((rd) => !rd.locked);
+        if (r) {
+          const val = rodValue(r);
+          const needHeaven = r.target >= 5 && !r.heavenActive;
+          const needReel = val > r.target;
+          const bob = Math.sin(state.time * 6) * 4;
+          const earthIdx = needReel
+            ? Math.max(0, r.earthActive - 1)
+            : Math.min(EARTH_COUNT - 1, r.earthActive);
+          const cx = r.x + BEAD_RX + 22;
+          const cy = needHeaven ? r.heavenY + bob : r.earthY[earthIdx] + bob;
+          ctx.save();
+          ctx.fillStyle = needReel ? '#ffad87' : '#ffe694';
+          ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(needHeaven ? '↓ 5' : needReel ? '↓ -1' : '↑ 1', cx - 6, cy);
+          ctx.restore();
+        }
+      }
+    }
+
+    function drawSelectedBeadReticle(x, y, rx, ry, isDragging = false) {
+      const pulse = 0.55 + 0.3 * Math.sin(state.time * 7);
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.strokeStyle = isDragging ? '#fff09e' : `rgba(255, 232, 148, ${pulse})`;
+      ctx.lineWidth = isDragging ? 2.6 : 1.9;
+      ctx.setLineDash([6, 4]);
+      ctx.lineDashOffset = -state.time * 18;
+      roundRectPath(-rx, -ry, rx * 2, ry * 2, 12);
+      ctx.stroke();
+      ctx.setLineDash([]);
+      ctx.restore();
+    }
+
+    function drawColumnInspector() {
+      if (state.phase !== 'playing' || state.inspectCol < 0) return;
+      const rod = state.rods[state.inspectCol];
+      if (!rod) return;
+
+      const val = rodValue(rod);
+      const diff = rod.target - val;
+      const isBalanced = diff === 0;
+      const cardW = 166;
+      const cardH = 138;
+      const placeRight = state.inspectCol < 3;
+      const cx = placeRight
+        ? Math.min(FRAME_X + FRAME_W - cardW - 6, rod.x + 56)
+        : Math.max(FRAME_X + 6, rod.x - cardW - 56);
+      const cy = BEAM_Y + BEAM_H + 18;
+
+      ctx.save();
+      ctx.strokeStyle = 'rgba(255, 232, 152, 0.72)';
+      ctx.lineWidth = 1.6;
+      ctx.setLineDash([4, 3]);
+      ctx.beginPath();
+      ctx.moveTo(rod.x, cy + 16);
+      ctx.lineTo(placeRight ? cx : cx + cardW, cy + 16);
+      ctx.stroke();
+      ctx.setLineDash([]);
+
+      ctx.shadowColor = 'rgba(10, 18, 28, 0.52)';
+      ctx.shadowBlur = 18;
+      ctx.shadowOffsetY = 6;
+      roundRectPath(cx, cy, cardW, 138, 12);
+      ctx.fillStyle = 'rgba(26, 36, 48, 0.94)';
+      ctx.fill();
+      ctx.shadowColor = 'transparent';
+      ctx.strokeStyle = isBalanced ? '#7effcf' : '#e8c474';
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      ctx.fillStyle = isBalanced ? '#8affd4' : '#fce5ab';
+      ctx.font = '800 10.5px Georgia, "Palatino Linotype", serif';
+      ctx.textAlign = 'left';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(`COLUMN ${ROMAN_COLS[rod.index]} · INSPECT`, cx + 11, cy + 16);
+
+      ctx.strokeStyle = 'rgba(235, 198, 122, 0.24)';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      ctx.moveTo(cx + 10, cy + 28);
+      ctx.lineTo(cx + cardW - 10, cy + 28);
+      ctx.stroke();
+
+      const cableText = rod.snappedTimer > 0
+        ? `SNAPPED ${rod.snappedTimer.toFixed(1)}s`
+        : rod.unstableTimer > 0
+          ? 'UNSTABLE'
+          : 'STABLE';
+      const cableCol = rod.snappedTimer > 0 ? '#ff9d7d' : rod.unstableTimer > 0 ? '#ffca75' : '#8affd4';
+      const rows = [
+        ['Target', String(rod.target), '#ffe8a8'],
+        ['Current Sum', String(val), isBalanced ? '#8affd4' : diff < 0 ? '#ffb096' : '#fff5de'],
+        ['Delta', isBalanced ? 'BALANCED ✓' : diff > 0 ? `NEED +${diff}` : `OVER ${diff}`, isBalanced ? '#8affd4' : diff < 0 ? '#ff9d7d' : '#fce5ab'],
+        ['Heaven (5)', `${rod.heavenActive ? 1 : 0} × 5 = ${rod.heavenActive ? 5 : 0}`, '#f7be72'],
+        ['Earth (1)', `${rod.earthActive} × 1 = ${rod.earthActive}`, '#72e3d4'],
+        ['Winch Cable', cableText, cableCol],
+      ];
+
+      rows.forEach(([k, v, col], idx) => {
+        const ry = cy + 43 + idx * 16;
+        ctx.fillStyle = 'rgba(248, 236, 212, 0.72)';
+        ctx.font = '600 10.5px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'left';
+        ctx.fillText(k, cx + 11, ry);
+
+        ctx.fillStyle = col;
+        ctx.font = '800 10.5px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'right';
+        ctx.fillText(v, cx + cardW - 11, ry);
+      });
+
+      ctx.restore();
+    }
+
+    function drawCrabsAndPearls() {
+      // Floating Amber Wind-Tokens (+5s)
+      for (const p of state.pearls) {
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        const glow = ctx.createRadialGradient(0, 0, 4, 0, 0, p.r + 16);
+        glow.addColorStop(0, 'rgba(255, 240, 165, 0.78)');
+        glow.addColorStop(1, 'rgba(255, 240, 165, 0)');
+        ctx.fillStyle = glow;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.r + 16, 0, Math.PI * 2);
+        ctx.fill();
+
+        const shell = ctx.createRadialGradient(-5, -6, 2, 0, 0, p.r);
+        shell.addColorStop(0, '#fffdf2');
+        shell.addColorStop(0.55, '#ffe082');
+        shell.addColorStop(1, '#c98820');
+        ctx.fillStyle = shell;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.r, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#fff5cf';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        ctx.fillStyle = '#472508';
+        ctx.font = '900 11px "Segoe UI", system-ui, sans-serif';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText('+5s', 0, 1);
+        ctx.restore();
+      }
+
+      // Copper Clockwork Sky-Beetles (hazards crawling winch cables)
+      for (const c of state.crabs) {
+        ctx.save();
+        ctx.translate(c.x, c.y);
+
+        const wiggle = Math.sin(c.phase) * 0.14;
+        ctx.rotate(wiggle);
+
+        ctx.save();
+        ctx.rotate(-wiggle);
+        ctx.strokeStyle = 'rgba(255, 110, 82, 0.45)';
+        ctx.lineWidth = 2;
+        ctx.setLineDash([5, 5]);
+        ctx.beginPath();
+        ctx.moveTo(0, 0);
+        ctx.lineTo(0, BEAM_Y + BEAM_H * 0.5 - c.y);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Fluttering brass clockwork wings
+        const wingFlap = Math.sin(state.time * 28 + c.id) * 0.25;
+        ctx.fillStyle = 'rgba(255, 240, 198, 0.65)';
+        ctx.save();
+        ctx.rotate(-0.4 + wingFlap);
+        ctx.beginPath();
+        ctx.ellipse(-18, -2, 11, 5, -0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+        ctx.save();
+        ctx.rotate(0.4 - wingFlap);
+        ctx.beginPath();
+        ctx.ellipse(18, -2, 11, 5, 0.3, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+
+        // Copper armored carapace
+        const cg = ctx.createRadialGradient(-4, -5, 2, 0, 0, 17);
+        cg.addColorStop(0, '#ff9c7d');
+        cg.addColorStop(0.55, '#d64c33');
+        cg.addColorStop(1, '#751c12');
+        ctx.fillStyle = cg;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 16, 13, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.strokeStyle = '#ffd5a8';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+
+        ctx.fillStyle = '#fff5b8';
+        ctx.beginPath();
+        ctx.arc(-5, -3 * -c.dir, 2.5, 0, Math.PI * 2);
+        ctx.arc(5, -3 * -c.dir, 2.5, 0, Math.PI * 2);
+        ctx.fill();
         ctx.restore();
       }
     }
 
-    // Live braided winch cable & barbed brass harpoon head
-    if (state.harpoon) {
-      const hp = state.harpoon;
-      const tension = hp.phase === 'extend' ? 0.98 : 0.52;
-      const whip = hp.phase === 'retract' ? Math.sin(state.time * 48) * 11 : 1.5;
-      drawBraidedTether(
-        cx,
-        cy - 22,
-        hp.x,
-        hp.y,
-        whip,
-        state.time * 36,
-        tension,
-        hp.isOverdrive ? '#ffe88a' : '#ecd4a4',
-        hp.isOverdrive ? 3.5 : 2.8
-      );
-
-      ctx.save();
-      const hAng = Math.atan2(hp.y - (cy - 22), hp.x - cx) + Math.PI * 0.5;
-      ctx.translate(hp.x, hp.y);
-      ctx.rotate(hAng);
-      ctx.fillStyle = hp.isOverdrive ? '#fff0a3' : '#f5d896';
-      ctx.strokeStyle = '#6e4516';
-      ctx.lineWidth = 1.6;
-      ctx.beginPath();
-      ctx.moveTo(0, -18);
-      ctx.lineTo(10, 6);
-      ctx.lineTo(3, 2);
-      ctx.lineTo(3, 12);
-      ctx.lineTo(-3, 12);
-      ctx.lineTo(-3, 2);
-      ctx.lineTo(-10, 6);
-      ctx.closePath();
+    function drawHarpoonAndRail() {
+      // Brass track rail atop the wooden winch bridge
+      const railW = FRAME_W + 26;
+      const railX = FRAME_X - 13;
+      roundRectPath(railX, RAIL_Y - 5, railW, 10, 5);
+      const rg = ctx.createLinearGradient(0, RAIL_Y - 5, 0, RAIL_Y + 5);
+      rg.addColorStop(0, '#f2d492');
+      rg.addColorStop(0.5, '#8c5c1e');
+      rg.addColorStop(1, '#44250b');
+      ctx.fillStyle = rg;
       ctx.fill();
+
+      for (let i = 0; i < NUM_RODS; i++) {
+        ctx.beginPath();
+        ctx.arc(ROD_XS[i], RAIL_Y, 4.8, 0, Math.PI * 2);
+        ctx.fillStyle = i === state.selectedRod ? '#fff2bd' : '#a87830';
+        ctx.fill();
+      }
+
+      const cx = state.carriageX;
+      const cy = RAIL_Y + state.carriageRecoil * 0.45;
+      const aimTargetX = state.harpoon ? state.harpoon.x : ROD_XS[state.selectedRod];
+      const aimTargetY = state.harpoon ? state.harpoon.y : BEAM_Y + 14;
+      const aimAngle = Math.atan2(aimTargetY - (cy - 24), aimTargetX - cx) + Math.PI * 0.5;
+      const barrelAngle = state.harpoon ? aimAngle * 0.65 : 0;
+
+      // Live braided winch tether cable attached directly to any dragged bead (with tension color & transfer arc!)
+      if (state.drag && state.drag.moved) {
+        const dr = state.rods[state.drag.rod];
+        if (dr) {
+          const beadY = state.drag.kind === 'heaven' ? dr.heavenY : dr.earthY[state.drag.index];
+          const over = state.drag.overStretch || 0;
+          const strained = over > 16;
+          const jitter = strained ? Math.sin(state.time * 75) * Math.min(5, over * 0.1) : 0;
+          const tetherCol = strained ? '#ff9d70' : '#ffe588';
+
+          // Main braided tether from carriage winch drum up to bead
+          drawBraidedTether(cx, cy - 22, dr.x, beadY, jitter, state.time * 40, strained ? 1.0 : 0.92, tetherCol, 3.0);
+
+          // Cross-column value transfer preview arc when dragged sideways onto another column!
+          if (state.drag.targetRod !== state.drag.rod) {
+            const valid = canTransferBead(state.drag.rod, state.drag.targetRod, state.drag.kind);
+            const tx = ROD_XS[state.drag.targetRod];
+            const previewCol = valid ? '#7effcf' : '#ff8a6b';
+            drawBraidedTether(dr.x, beadY, tx, beadY, valid ? 3 : 6, state.time * 28, 0.72, previewCol, 2.6);
+
+            ctx.save();
+            ctx.fillStyle = previewCol;
+            ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(valid ? `MOVE ${state.drag.kind === 'heaven' ? 5 : 1}` : 'FULL', (dr.x + tx) * 0.5, beadY - 18);
+            ctx.restore();
+          }
+
+          // Brass grappling clamp ring on dragged bead
+          ctx.save();
+          ctx.beginPath();
+          ctx.arc(dr.x, beadY, strained ? 9 : 7.5, 0, Math.PI * 2);
+          ctx.fillStyle = strained ? 'rgba(255, 138, 96, 0.35)' : 'rgba(255, 240, 180, 0.35)';
+          ctx.fill();
+          ctx.strokeStyle = tetherCol;
+          ctx.lineWidth = 2.2;
+          ctx.stroke();
+          ctx.restore();
+        }
+      }
+
+      // Live braided winch cable & barbed brass harpoon head
+      if (state.harpoon) {
+        const hp = state.harpoon;
+        const tension = hp.phase === 'extend' ? 0.98 : 0.52;
+        const whip = hp.phase === 'retract' ? Math.sin(state.time * 48) * 11 : 1.5;
+        drawBraidedTether(
+          cx,
+          cy - 22,
+          hp.x,
+          hp.y,
+          whip,
+          state.time * 36,
+          tension,
+          hp.isOverdrive ? '#ffe88a' : '#ecd4a4',
+          hp.isOverdrive ? 3.5 : 2.8
+        );
+
+        ctx.save();
+        const hAng = Math.atan2(hp.y - (cy - 22), hp.x - cx) + Math.PI * 0.5;
+        ctx.translate(hp.x, hp.y);
+        ctx.rotate(hAng);
+        ctx.fillStyle = hp.isOverdrive ? '#fff0a3' : '#f5d896';
+        ctx.strokeStyle = '#6e4516';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        ctx.moveTo(0, -18);
+        ctx.lineTo(10, 6);
+        ctx.lineTo(3, 2);
+        ctx.lineTo(3, 12);
+        ctx.lineTo(-3, 12);
+        ctx.lineTo(-3, 2);
+        ctx.lineTo(-10, 6);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      // Harpoon Winch Carriage Skiff
+      ctx.save();
+      ctx.translate(cx, cy);
+
+      // Flanged spinning rail wheels
+      drawPulleyWheel(-22, 10, 8, state.wheelAngle);
+      drawPulleyWheel(22, 10, 8, state.wheelAngle);
+
+      // Carved mahogany winch deck
+      ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+      ctx.shadowBlur = 12;
+      ctx.shadowOffsetY = 5;
+      ctx.beginPath();
+      ctx.moveTo(-40, -6);
+      ctx.lineTo(40, -6);
+      ctx.lineTo(32, 11);
+      ctx.lineTo(-32, 11);
+      ctx.closePath();
+      const hullGrad = ctx.createLinearGradient(0, -6, 0, 11);
+      hullGrad.addColorStop(0, '#854a24');
+      hullGrad.addColorStop(1, '#3b1d0c');
+      ctx.fillStyle = hullGrad;
+      ctx.fill();
+      ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffeb9a' : '#d8a64f';
+      ctx.lineWidth = 2.2;
       ctx.stroke();
-      ctx.restore();
-    }
+      ctx.shadowColor = 'transparent';
 
-    // Harpoon Winch Carriage Skiff
-    ctx.save();
-    ctx.translate(cx, cy);
+      // Brass swivel dome
+      ctx.beginPath();
+      ctx.arc(0, -6, 17, Math.PI, 0);
+      const dome = ctx.createRadialGradient(-5, -15, 2, 0, -6, 18);
+      dome.addColorStop(0, '#fff2c4');
+      dome.addColorStop(0.55, '#d49a3d');
+      dome.addColorStop(1, '#6b4214');
+      ctx.fillStyle = dome;
+      ctx.fill();
 
-    // Flanged spinning rail wheels
-    drawPulleyWheel(-22, 10, 8, state.wheelAngle);
-    drawPulleyWheel(22, 10, 8, state.wheelAngle);
-
-    // Carved mahogany winch deck
-    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
-    ctx.shadowBlur = 12;
-    ctx.shadowOffsetY = 5;
-    ctx.beginPath();
-    ctx.moveTo(-40, -6);
-    ctx.lineTo(40, -6);
-    ctx.lineTo(32, 11);
-    ctx.lineTo(-32, 11);
-    ctx.closePath();
-    const hullGrad = ctx.createLinearGradient(0, -6, 0, 11);
-    hullGrad.addColorStop(0, '#854a24');
-    hullGrad.addColorStop(1, '#3b1d0c');
-    ctx.fillStyle = hullGrad;
-    ctx.fill();
-    ctx.strokeStyle = state.overdriveTimer > 0 ? '#ffeb9a' : '#d8a64f';
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-    ctx.shadowColor = 'transparent';
-
-    // Brass swivel dome
-    ctx.beginPath();
-    ctx.arc(0, -6, 17, Math.PI, 0);
-    const dome = ctx.createRadialGradient(-5, -15, 2, 0, -6, 18);
-    dome.addColorStop(0, '#fff2c4');
-    dome.addColorStop(0.55, '#d49a3d');
-    dome.addColorStop(1, '#6b4214');
-    ctx.fillStyle = dome;
-    ctx.fill();
-
-    // Launch rail & resting harpoon spear
-    ctx.save();
-    ctx.translate(0, -14);
-    ctx.rotate(barrelAngle);
-    ctx.fillStyle = '#472811';
-    ctx.fillRect(-5, -22, 10, 22);
-    ctx.strokeStyle = '#e3b868';
-    ctx.lineWidth = 1.4;
-    ctx.strokeRect(-5, -22, 10, 22);
-
-    if (!state.harpoon && !(state.drag && state.drag.moved)) {
-      ctx.fillStyle = state.overdriveTimer > 0 ? '#fff0a3' : '#f5d896';
-      ctx.strokeStyle = '#6e4516';
+      // Launch rail & resting harpoon spear
+      ctx.save();
+      ctx.translate(0, -14);
+      ctx.rotate(barrelAngle);
+      ctx.fillStyle = '#472811';
+      ctx.fillRect(-5, -22, 10, 22);
+      ctx.strokeStyle = '#e3b868';
       ctx.lineWidth = 1.4;
+      ctx.strokeRect(-5, -22, 10, 22);
+
+      if (!state.harpoon && !(state.drag && state.drag.moved)) {
+        ctx.fillStyle = state.overdriveTimer > 0 ? '#fff0a3' : '#f5d896';
+        ctx.strokeStyle = '#6e4516';
+        ctx.lineWidth = 1.4;
+        ctx.beginPath();
+        ctx.moveTo(0, -34);
+        ctx.lineTo(8, -16);
+        ctx.lineTo(0, -21);
+        ctx.lineTo(-8, -16);
+        ctx.closePath();
+        ctx.fill();
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Winch drum jewel indicator
       ctx.beginPath();
-      ctx.moveTo(0, -34);
-      ctx.lineTo(8, -16);
-      ctx.lineTo(0, -21);
-      ctx.lineTo(-8, -16);
-      ctx.closePath();
+      ctx.arc(0, -4, 5.5, 0, Math.PI * 2);
+      ctx.fillStyle = state.overdriveTimer > 0 ? '#ffe680' : '#4ae3cf';
       ctx.fill();
+      ctx.strokeStyle = '#fff5d4';
+      ctx.lineWidth = 1.2;
       ctx.stroke();
-    }
-    ctx.restore();
 
-    // Winch drum jewel indicator
-    ctx.beginPath();
-    ctx.arc(0, -4, 5.5, 0, Math.PI * 2);
-    ctx.fillStyle = state.overdriveTimer > 0 ? '#ffe680' : '#4ae3cf';
-    ctx.fill();
-    ctx.strokeStyle = '#fff5d4';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-
-    ctx.restore();
-  }
-
-  function drawEffects() {
-    // Recoiling / snapping elastic tether animations
-    for (const st of state.snapTethers) {
-      const ratio = clamp(st.life / st.maxLife, 0, 1);
-      ctx.save();
-      ctx.globalAlpha = ratio;
-      drawBraidedTether(
-        st.x1,
-        st.y1,
-        st.x2,
-        st.y2,
-        st.amp * ratio,
-        st.phase,
-        0.75 + 0.25 * (1 - ratio),
-        st.color,
-        2.6
-      );
       ctx.restore();
     }
 
-    // Cross-column flying bead value-transfer arcs
-    for (const tr of state.transfers) {
-      const t = 1 - clamp(tr.life / tr.maxLife, 0, 1);
-      const ease = t * (2 - t);
-      const bx = lerp(tr.x1, tr.x2, ease);
-      const by = lerp(tr.y1, tr.y2, ease) - Math.sin(t * Math.PI) * 34;
-      drawBraidedTether(tr.x1, tr.y1, bx, by, 4 * (1 - t), state.time * 30, 0.85, '#ffe899', 2.2);
-      drawSorobanBead(
-        bx,
-        by,
-        tr.kind === 'heaven' ? BEAD_RX + 4 : BEAD_RX,
-        tr.kind === 'heaven' ? BEAD_RY_HEAVEN : BEAD_RY_EARTH,
-        tr.kind,
-        true,
-        true,
-        false,
-        0
-      );
+    function drawEffects() {
+      // Recoiling / snapping elastic tether animations
+      for (const st of state.snapTethers) {
+        const ratio = clamp(st.life / st.maxLife, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = ratio;
+        drawBraidedTether(
+          st.x1,
+          st.y1,
+          st.x2,
+          st.y2,
+          st.amp * ratio,
+          st.phase,
+          0.75 + 0.25 * (1 - ratio),
+          st.color,
+          2.6
+        );
+        ctx.restore();
+      }
+
+      // Cross-column flying bead value-transfer arcs
+      for (const tr of state.transfers) {
+        const t = 1 - clamp(tr.life / tr.maxLife, 0, 1);
+        const ease = t * (2 - t);
+        const bx = lerp(tr.x1, tr.x2, ease);
+        const by = lerp(tr.y1, tr.y2, ease) - Math.sin(t * Math.PI) * 34;
+        drawBraidedTether(tr.x1, tr.y1, bx, by, 4 * (1 - t), state.time * 30, 0.85, '#ffe899', 2.2);
+        drawSorobanBead(
+          bx,
+          by,
+          tr.kind === 'heaven' ? BEAD_RX + 4 : BEAD_RX,
+          tr.kind === 'heaven' ? BEAD_RY_HEAVEN : BEAD_RY_EARTH,
+          tr.kind,
+          true,
+          true,
+          false,
+          0
+        );
+      }
+
+      for (const rg of state.rings) {
+        const a = Math.max(0, rg.life / rg.maxLife);
+        ctx.save();
+        ctx.beginPath();
+        ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2);
+        ctx.strokeStyle = rg.color;
+        ctx.globalAlpha = a * 0.78;
+        ctx.lineWidth = 3 * a + 1;
+        ctx.stroke();
+        ctx.restore();
+      }
+
+      for (const p of state.particles) {
+        const a = clamp(p.life / p.maxLife, 0, 1);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.size * a + 0.6, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+
+      for (const pp of state.popups) {
+        const a = clamp(pp.life / (pp.maxLife * 0.65), 0, 1);
+        ctx.save();
+        ctx.globalAlpha = a;
+        ctx.font = `900 ${pp.size}px "Segoe UI", system-ui, sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.strokeStyle = 'rgba(26, 20, 14, 0.85)';
+        ctx.lineWidth = 4;
+        ctx.strokeText(pp.text, pp.x, pp.y);
+        ctx.fillStyle = pp.color;
+        ctx.fillText(pp.text, pp.x, pp.y);
+        ctx.restore();
+      }
     }
 
-    for (const rg of state.rings) {
-      const a = Math.max(0, rg.life / rg.maxLife);
+    function render() {
       ctx.save();
-      ctx.beginPath();
-      ctx.arc(rg.x, rg.y, rg.r, 0, Math.PI * 2);
-      ctx.strokeStyle = rg.color;
-      ctx.globalAlpha = a * 0.78;
-      ctx.lineWidth = 3 * a + 1;
-      ctx.stroke();
+      ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
+
+      // Atmospheric Sky-Whale Harbour background
+      drawSkyAndAtmosphere();
+
+      const sx = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
+      const sy = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
+
+      ctx.save();
+      ctx.translate(view.offsetX + sx, view.offsetY + sy);
+      ctx.scale(view.scale, view.scale);
+
+      // Elevated floating cloud docks, bridges, ledges, tokens & mooring cables
+      drawFloatingCloudDocks();
+
+      // Central carved wooden Abacus with winch pulleys & numerical columns
+      drawWoodenAbacusFrame();
+      drawMedallions();
+      drawBeads();
+      drawCrabsAndPearls();
+      drawHarpoonAndRail();
+      drawColumnInspector();
+      drawEffects();
+
+      ctx.restore();
+
+      // Foreground soft translucent cloud wisps sweeping lower edge
+      drawCloudLayer(2, view.cw, view.ch);
+
+      // Compact live Wind Gust warning banner rendered cleanly in upper sky
+      drawWindWarningBanner();
+
+      if (state.flashAlpha > 0) {
+        ctx.fillStyle = state.flashColor;
+        ctx.globalAlpha = state.flashAlpha;
+        ctx.fillRect(0, 0, view.cw, view.ch);
+        ctx.globalAlpha = 1;
+      }
+
       ctx.restore();
     }
 
-    for (const p of state.particles) {
-      const a = clamp(p.life / p.maxLife, 0, 1);
-      ctx.save();
-      ctx.globalAlpha = a;
-      ctx.fillStyle = p.color;
-      ctx.beginPath();
-      ctx.arc(p.x, p.y, p.size * a + 0.6, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
+    // ---------- Main Loop ----------
+    let lastTime = 0;
+    function frame(now) {
+      if (!lastTime) lastTime = now;
+      const dt = Math.min(0.05, (now - lastTime) * 0.001);
+      lastTime = now;
+
+      update(dt);
+      render();
+      requestAnimationFrame(frame);
     }
 
-    for (const pp of state.popups) {
-      const a = clamp(pp.life / (pp.maxLife * 0.65), 0, 1);
-      ctx.save();
-      ctx.globalAlpha = a;
-      ctx.font = `900 ${pp.size}px "Segoe UI", system-ui, sans-serif`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.strokeStyle = 'rgba(26, 20, 14, 0.85)';
-      ctx.lineWidth = 4;
-      ctx.strokeText(pp.text, pp.x, pp.y);
-      ctx.fillStyle = pp.color;
-      ctx.fillText(pp.text, pp.x, pp.y);
-      ctx.restore();
-    }
-  }
-
-  function render() {
-    ctx.save();
-    ctx.setTransform(view.dpr, 0, 0, view.dpr, 0, 0);
-
-    // Atmospheric Sky-Whale Harbour background
-    drawSkyAndAtmosphere();
-
-    const sx = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
-    const sy = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
-
-    ctx.save();
-    ctx.translate(view.offsetX + sx, view.offsetY + sy);
-    ctx.scale(view.scale, view.scale);
-
-    // Elevated floating cloud docks, bridges, ledges, tokens & mooring cables
-    drawFloatingCloudDocks();
-
-    // Central carved wooden Abacus with winch pulleys & numerical columns
-    drawWoodenAbacusFrame();
-    drawMedallions();
-    drawBeads();
-    drawCrabsAndPearls();
-    drawHarpoonAndRail();
-    drawColumnInspector();
-    drawEffects();
-
-    ctx.restore();
-
-    // Foreground soft translucent cloud wisps sweeping lower edge
-    drawCloudLayer(2, view.cw, view.ch);
-
-    // Compact live Wind Gust warning banner rendered cleanly in upper sky
-    drawWindWarningBanner();
-
-    if (state.flashAlpha > 0) {
-      ctx.fillStyle = state.flashColor;
-      ctx.globalAlpha = state.flashAlpha;
-      ctx.fillRect(0, 0, view.cw, view.ch);
-      ctx.globalAlpha = 1;
-    }
-
-    ctx.restore();
-  }
-
-  // ---------- Main Loop ----------
-  let lastTime = 0;
-  function frame(now) {
-    if (!lastTime) lastTime = now;
-    const dt = Math.min(0.05, (now - lastTime) * 0.001);
-    lastTime = now;
-
-    update(dt);
-    render();
+    // ---------- Boot ----------
+    initAtmosphere();
+    updateMuteUI();
+    state.best = loadBest('voyage');
+    titleBestVal.textContent = state.best.toLocaleString();
+    setupMenuPreview();
+    resize();
     requestAnimationFrame(frame);
-  }
-
-  // ---------- Boot ----------
-  initAtmosphere();
-  updateMuteUI();
-  state.best = loadBest('voyage');
-  titleBestVal.textContent = state.best.toLocaleString();
-  setupMenuPreview();
-  resize();
-  requestAnimationFrame(frame);
-})();
+  }) ();
