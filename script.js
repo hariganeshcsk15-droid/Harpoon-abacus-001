@@ -34,6 +34,7 @@
   const pauseBtn = document.getElementById('pauseBtn');
 
   const titleOverlay = document.getElementById('titleOverlay');
+  const modeTrainingBtn = document.getElementById('modeTrainingBtn');
   const modeVoyageBtn = document.getElementById('modeVoyageBtn');
   const modeBlitzBtn = document.getElementById('modeBlitzBtn');
   const playBtn = document.getElementById('playBtn');
@@ -60,6 +61,7 @@
   const EARTH_COUNT = 4;
   const ROMAN_COLS = ['I', 'II', 'III', 'IV', 'V'];
   const STORAGE_KEYS = {
+    training: 'g1689_harpoon_abacus_best_training',
     voyage: 'g1689_harpoon_abacus_best_voyage',
     blitz: 'g1689_harpoon_abacus_best_blitz',
     muted: 'g1689_harpoon_abacus_muted',
@@ -573,6 +575,15 @@
   }
 
   function generateWaveTargets(wave) {
+    // Calm beginner-friendly arrangements for Training and Wave 1!
+    if (state.mode === 'training') {
+      if (wave === 1) return [1, 2, 5, 3, 4];
+      if (wave === 2) return [2, 5, 6, 4, 3];
+      return [3, 6, 5, 7, 4];
+    }
+    if (state.mode === 'voyage' && wave === 1) {
+      return [1, 2, 5, 3, 4];
+    }
     const targets = [];
     const maxVal = wave === 1 ? 7 : 9;
     const minVal = wave <= 2 ? 1 : 2;
@@ -618,16 +629,29 @@
       }
     }
 
-    state.surgeRod = wave >= 2 ? Math.floor(Math.random() * NUM_RODS) : -1;
+    state.surgeRod = (state.mode !== 'training' && wave >= 2) ? Math.floor(Math.random() * NUM_RODS) : -1;
 
-    if (state.mode === 'voyage') {
-      state.tideMax = Math.max(24, 46 - (wave - 1) * 2.4);
+    if (state.mode === 'training') {
+      state.tideMax = 90;
+      state.tideTime = 90;
+      state.lastDangerTick = 0;
+    } else if (state.mode === 'voyage') {
+      state.tideMax = wave === 1 ? 60 : Math.max(24, 46 - (wave - 1) * 2.4);
       state.tideTime = state.tideMax;
       state.lastDangerTick = 0;
     } else if (!preserveScore) {
       state.tideMax = 60;
       state.tideTime = 60;
       state.lastDangerTick = 0;
+    }
+
+    // Minimal wind interference on calm beginner levels
+    if (state.mode === 'training' || (state.mode === 'voyage' && wave === 1)) {
+      state.gust.phase = 'calm';
+      state.gust.dir = 1;
+      state.gust.duration = state.mode === 'training' ? 28 : 16;
+      state.gust.timer = state.gust.duration;
+      state.gust.strength = 0;
     }
 
     state.spawnCrabTimer = Math.max(3.6, 8.2 - wave * 0.55);
@@ -772,7 +796,7 @@
   function updateHUD() {
     setTextCached('score', scoreVal, state.score.toLocaleString());
     setTextCached('best', bestVal, Math.max(state.best, state.score).toLocaleString());
-    setTextCached('mode', modeTag, state.mode === 'blitz' ? 'BLITZ' : 'VOYAGE');
+    setTextCached('mode', modeTag, state.mode === 'training' ? 'TRAINING' : state.mode === 'blitz' ? 'BLITZ' : 'VOYAGE');
     setTextCached('wave', waveLabel, `WAVE ${state.wave}`);
     const balancedCount = state.rods.filter((r) => rodValue(r) === r.target).length;
     setTextCached('balancedCount', balancedCountVal, `${balancedCount}/${state.rods.length || NUM_RODS}`);
@@ -798,7 +822,7 @@
       setTextCached('combo', comboVal, state.overdriveTimer > 0 ? `×${state.combo} ★` : `×${state.combo}`);
     }
 
-    livesRack.classList.toggle('hidden', state.mode === 'blitz');
+    livesRack.classList.toggle('hidden', state.mode === 'blitz' || state.mode === 'training');
     rivets.forEach((el, i) => {
       el.classList.toggle('lost', i >= state.lives);
     });
@@ -2192,19 +2216,17 @@
     }
   });
 
-  modeVoyageBtn.addEventListener('click', () => {
-    state.mode = 'voyage';
-    modeVoyageBtn.classList.add('active');
-    modeBlitzBtn.classList.remove('active');
-    titleBestVal.textContent = loadBest('voyage').toLocaleString();
-  });
+  const setModeButtons = (mode) => {
+    state.mode = mode;
+    modeTrainingBtn.classList.toggle('active', mode === 'training');
+    modeVoyageBtn.classList.toggle('active', mode === 'voyage');
+    modeBlitzBtn.classList.toggle('active', mode === 'blitz');
+    titleBestVal.textContent = loadBest(mode).toLocaleString();
+  };
 
-  modeBlitzBtn.addEventListener('click', () => {
-    state.mode = 'blitz';
-    modeBlitzBtn.classList.add('active');
-    modeVoyageBtn.classList.remove('active');
-    titleBestVal.textContent = loadBest('blitz').toLocaleString();
-  });
+  modeTrainingBtn.addEventListener('click', () => setModeButtons('training'));
+  modeVoyageBtn.addEventListener('click', () => setModeButtons('voyage'));
+  modeBlitzBtn.addEventListener('click', () => setModeButtons('blitz'));
 
   playBtn.addEventListener('click', () => startNewGame(state.mode));
   muteBtn.addEventListener('click', () => {
@@ -2369,7 +2391,7 @@
     const targetStrength = state.gust.phase === 'active' ? 1 : state.gust.phase === 'warning' ? 0.22 : 0;
     state.gust.strength = lerp(state.gust.strength, targetStrength, 1 - Math.exp(-4.5 * dt));
 
-    if (state.phase === 'playing') {
+    if (state.phase === 'playing' && state.mode !== 'training') {
       state.gust.timer -= dt;
       if (state.gust.timer <= 0) {
         if (state.gust.phase === 'calm') {
@@ -2620,7 +2642,11 @@
     }
     if (state.tideTime <= 0) {
       state.tideTime = 0;
-      if (state.mode === 'blitz') {
+      if (state.mode === 'training') {
+        state.tideTime = state.tideMax;
+        state.lastDangerTick = 0;
+        spawnPopup(STAGE_W * 0.5, BEAM_Y - 24, 'CALM WIND REFRESHED', '#96ffda', 16);
+      } else if (state.mode === 'blitz') {
         triggerGameOver("TIME'S UP!");
       } else {
         state.lives--;
@@ -4346,7 +4372,76 @@
       ctx.restore();
     }
 
-    function drawColumnInspector() {
+    function drawGuidedInstructions() {
+    const isGuided =
+      state.phase === 'playing' &&
+      (state.mode === 'training' || (state.mode === 'voyage' && state.wave === 1));
+    if (!isGuided) return;
+
+    const balancedCount = state.rods.filter((r) => rodValue(r) === r.target).length;
+    const nextRod = state.rods.find((r) => rodValue(r) !== r.target);
+
+    let msg = '';
+    if (!nextRod) {
+      msg = 'All 5 columns balanced! Ledger sealed — great work!';
+    } else {
+      const val = rodValue(nextRod);
+      const diff = nextRod.target - val;
+      const colName = `COL ${ROMAN_COLS[nextRod.index]}`;
+      if (balancedCount === 0) {
+        msg = `Step 1 · Drag or click a teal "1" bead UP on ${colName} to match target ${nextRod.target}`;
+      } else if (nextRod.target >= 5 && !nextRod.heavenActive) {
+        msg = `Step ${balancedCount + 1} · Slide the amber "5" bead DOWN on ${colName} (target ${nextRod.target})`;
+      } else if (diff < 0) {
+        msg = `${colName} is ${Math.abs(diff)} too high — slide a bead back to reach ${nextRod.target}`;
+      } else {
+        msg = `Step ${balancedCount + 1} · ${colName} needs +${diff} more — slide ${diff === 1 ? '1 bead' : `${diff} beads`} toward the brass beam`;
+      }
+    }
+
+    // Crisp translucent guide strip tucked neatly right beneath the bridge
+    const gw = 546;
+    const gh = 30;
+    const gx = STAGE_W * 0.5 - gw * 0.5;
+    const gy = RAIL_Y - 52;
+
+    ctx.save();
+    roundRectPath(gx, gy, gw, gh, 15);
+    ctx.fillStyle = 'rgba(28, 39, 52, 0.88)';
+    ctx.fill();
+    ctx.strokeStyle = !nextRod ? '#86ffd1' : 'rgba(248, 214, 134, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    // Soft guiding badge on left
+    ctx.fillStyle = !nextRod ? '#86ffd1' : '#ffe59c';
+    ctx.font = '800 10.5px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(msg, STAGE_W * 0.5, gy + gh * 0.5 + 0.5);
+
+    // Subtle bobbing golden arrow pointing to the next recommended bead
+    if (nextRod) {
+      const needHeaven = nextRod.target >= 5 && !nextRod.heavenActive;
+      const needReel = rodValue(nextRod) > nextRod.target;
+      const earthIdx = needReel
+        ? Math.max(0, nextRod.earthActive - 1)
+        : Math.min(EARTH_COUNT - 1, nextRod.earthActive);
+      const ax = nextRod.x - BEAD_RX - 22;
+      const ay = (needHeaven ? nextRod.heavenY : nextRod.earthY[earthIdx]) + Math.sin(state.time * 6) * 4;
+
+      ctx.fillStyle = needReel ? '#ffb096' : '#ffe994';
+      ctx.beginPath();
+      ctx.moveTo(ax, ay - 7);
+      ctx.lineTo(ax + 12, ay);
+      ctx.lineTo(ax, ay + 7);
+      ctx.closePath();
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawColumnInspector() {
       if (state.phase !== 'playing' || state.inspectCol < 0) return;
       const rod = state.rods[state.inspectCol];
       if (!rod) return;
@@ -4800,6 +4895,7 @@
       drawBeads();
       drawCrabsAndPearls();
       drawHarpoonAndRail();
+      drawGuidedInstructions();
       drawColumnInspector();
       drawEffects();
 
