@@ -86,31 +86,129 @@
       <span class="ctrl-item"><kbd>I</kbd> Inspect</span>
     </footer>
 
-    <!-- Start / Title Overlay -->
+    <!-- Start / Home Screen Overlay -->
     <section id="titleOverlay" class="overlay">
       <div class="card card-title">
         <div class="emblem-code">G1689 · SKY-WHALE DOCK</div>
         <h1 class="game-title">HARPOON ABACUS</h1>
         <p class="game-tagline">Slide the cedar beads. Winch the fives. Seal every numerical column before the sky-whale departs.</p>
 
-        <div class="mode-switch" role="radiogroup" aria-label="Game mode">
-          <button id="modeTrainingBtn" class="mode-btn" type="button" data-mode="training">TRAINING</button>
-          <button id="modeVoyageBtn" class="mode-btn active" type="button" data-mode="voyage">VOYAGE</button>
-          <button id="modeStormBtn" class="mode-btn" type="button" data-mode="storm">STORM 7-COL</button>
-          <button id="modeBlitzBtn" class="mode-btn" type="button" data-mode="blitz">BLITZ 60s</button>
-        </div>
+        <div class="mode-pill-selected" id="selectedModePill">SELECTED: <strong>VOYAGE · 5-COL</strong></div>
 
-        <button id="playBtn" class="primary-btn" type="button">LAUNCH WINCH</button>
+        <button id="playBtn" class="primary-btn" type="button">PLAY</button>
 
-        <div class="legend-row">
-          <span class="legend-chip"><span class="bead-dot dot-earth"></span> Earth = 1</span>
-          <span class="legend-chip"><span class="bead-dot dot-heaven"></span> Heaven = 5</span>
-          <span class="legend-chip"><span class="bead-dot dot-crab"></span> Beetle = Fire!</span>
-          <span class="legend-chip"><span class="bead-dot dot-pearl"></span> Amber = +5s</span>
+        <div class="home-nav-grid">
+          <button id="openLevelsBtn" class="nav-btn" type="button">LEVELS</button>
+          <button id="openInstructionsBtn" class="nav-btn" type="button">HOW TO PLAY</button>
+          <button id="openSettingsBtn" class="nav-btn" type="button">SETTINGS</button>
         </div>
 
         <div class="best-ribbon">
           BEST <strong id="titleBestVal">0</strong>
+        </div>
+      </div>
+    </section>
+
+    <!-- Level Selection Overlay -->
+    <section id="levelsOverlay" class="overlay hidden">
+      <div class="card card-wide">
+        <div class="emblem-code">DOCK MANIFEST</div>
+        <h2 class="overlay-heading">SELECT LEVEL</h2>
+        <div class="level-grid">
+          <button id="modeTrainingBtn" class="level-card" type="button" data-mode="training">
+            <span class="level-badge badge-calm">CALM</span>
+            <strong>TRAINING</strong>
+            <span class="level-meta">5 Columns · Guided</span>
+            <span class="level-desc">No wind gusts or hazards. Learn bead sliding and column balancing.</span>
+            <span class="level-best">BEST <b id="bestTraining">0</b></span>
+          </button>
+          <button id="modeVoyageBtn" class="level-card active" type="button" data-mode="voyage">
+            <span class="level-badge badge-std">CLASSIC</span>
+            <strong>VOYAGE</strong>
+            <span class="level-meta">5 Columns · Escalating</span>
+            <span class="level-desc">Balanced waves with gusts, sky-beetles, unstable cables & pearls.</span>
+            <span class="level-best">BEST <b id="bestVoyage">0</b></span>
+          </button>
+          <button id="modeStormBtn" class="level-card" type="button" data-mode="storm">
+            <span class="level-badge badge-hard">FINAL PUZZLE</span>
+            <strong>STORM 7-COL</strong>
+            <span class="level-meta">7 Columns · 2 Nodes</span>
+            <span class="level-desc">Node A & B linked by winches. Seal the Wave 3 Final Ledger to win.</span>
+            <span class="level-best">BEST <b id="bestStorm">0</b></span>
+          </button>
+          <button id="modeBlitzBtn" class="level-card" type="button" data-mode="blitz">
+            <span class="level-badge badge-fast">SPRINT</span>
+            <strong>BLITZ 60s</strong>
+            <span class="level-meta">5 Columns · Timed</span>
+            <span class="level-desc">Fast 60-second scoring sprint. +4.5s per cleared ledger.</span>
+            <span class="level-best">BEST <b id="bestBlitz">0</b></span>
+          </button>
+        </div>
+        <div class="overlay-actions">
+          <button id="levelsBackBtn" class="ghost-btn" type="button">← BACK TO HOME</button>
+          <button id="levelsPlayBtn" class="primary-btn" type="button">LAUNCH SELECTED</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Instructions Overlay -->
+    <section id="instructionsOverlay" class="overlay hidden">
+      <div class="card card-wide">
+        <div class="emblem-code">FIELD MANUAL</div>
+        <h2 class="overlay-heading">HOW TO PLAY</h2>
+        <div class="guide-grid">
+          <div class="guide-item">
+            <b>Slide & Match Beads</b>
+            <p>Drag or click teal <strong>1</strong>-beads up and amber <strong>5</strong>-beads down across the brass beam to match each column's target dial.</p>
+          </div>
+          <div class="guide-item">
+            <b>Lock the Full Ledger</b>
+            <p>Individual columns turn emerald when balanced, but stay movable until <strong>every required column</strong> matches simultaneously.</p>
+          </div>
+          <div class="guide-item">
+            <b>Winches & Cable Snaps</b>
+            <p>Side-drag or press <kbd>[</kbd><kbd>]</kbd> to move a bead value across cables. Click top pulleys (or <kbd>H</kbd>/<kbd>U</kbd>) to stabilize or re-rig snapped cables.</p>
+          </div>
+          <div class="guide-item">
+            <b>Wind Gusts & Ledges</b>
+            <p>Guarded rails stop drifting tokens; unguarded ledges let gusts blow them off. Click exposed tokens (or press <kbd>G</kbd>) to anchor them safely.</p>
+          </div>
+        </div>
+        <div class="legend-row">
+          <span class="legend-chip"><kbd>←</kbd><kbd>→</kbd> Col</span>
+          <span class="legend-chip"><kbd>↑</kbd><kbd>↓</kbd> Bead</span>
+          <span class="legend-chip"><kbd>Space</kbd> Slide</span>
+          <span class="legend-chip"><kbd>I</kbd> Inspect</span>
+          <span class="legend-chip"><kbd>P</kbd> Pause</span>
+          <span class="legend-chip"><kbd>M</kbd> Mute</span>
+        </div>
+        <div class="overlay-actions">
+          <button id="instructionsBackBtn" class="primary-btn" type="button">BACK TO HOME</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- Settings Overlay -->
+    <section id="settingsOverlay" class="overlay hidden">
+      <div class="card card-compact">
+        <div class="emblem-code">HARBOUR RIG</div>
+        <h2 class="overlay-heading">SETTINGS</h2>
+        <div class="settings-list">
+          <button id="settingSoundBtn" class="setting-row" type="button">
+            <span>Sound & Winch Foley</span>
+            <strong id="settingSoundState" class="setting-pill">ON</strong>
+          </button>
+          <button id="settingShakeBtn" class="setting-row" type="button">
+            <span>Screen Shake & Impact</span>
+            <strong id="settingShakeState" class="setting-pill">ON</strong>
+          </button>
+          <button id="settingResetBtn" class="setting-row setting-danger" type="button">
+            <span>Reset Saved Best Scores</span>
+            <strong id="settingResetState" class="setting-pill">CLEAR</strong>
+          </button>
+        </div>
+        <div class="btn-stack">
+          <button id="settingsBackBtn" class="primary-btn" type="button">DONE</button>
         </div>
       </div>
     </section>

@@ -34,6 +34,27 @@
   const pauseBtn = document.getElementById('pauseBtn');
 
   const titleOverlay = document.getElementById('titleOverlay');
+  const levelsOverlay = document.getElementById('levelsOverlay');
+  const instructionsOverlay = document.getElementById('instructionsOverlay');
+  const settingsOverlay = document.getElementById('settingsOverlay');
+  const selectedModePill = document.getElementById('selectedModePill');
+  const openLevelsBtn = document.getElementById('openLevelsBtn');
+  const openInstructionsBtn = document.getElementById('openInstructionsBtn');
+  const openSettingsBtn = document.getElementById('openSettingsBtn');
+  const levelsBackBtn = document.getElementById('levelsBackBtn');
+  const levelsPlayBtn = document.getElementById('levelsPlayBtn');
+  const instructionsBackBtn = document.getElementById('instructionsBackBtn');
+  const settingsBackBtn = document.getElementById('settingsBackBtn');
+  const settingSoundBtn = document.getElementById('settingSoundBtn');
+  const settingSoundState = document.getElementById('settingSoundState');
+  const settingShakeBtn = document.getElementById('settingShakeBtn');
+  const settingShakeState = document.getElementById('settingShakeState');
+  const settingResetBtn = document.getElementById('settingResetBtn');
+  const settingResetState = document.getElementById('settingResetState');
+  const bestTraining = document.getElementById('bestTraining');
+  const bestVoyage = document.getElementById('bestVoyage');
+  const bestStorm = document.getElementById('bestStorm');
+  const bestBlitz = document.getElementById('bestBlitz');
   const modeTrainingBtn = document.getElementById('modeTrainingBtn');
   const modeVoyageBtn = document.getElementById('modeVoyageBtn');
   const modeStormBtn = document.getElementById('modeStormBtn');
@@ -332,6 +353,7 @@
     tutorialHintActive: true,
     hitstop: 0,
     shakeMag: 0,
+    shakeEnabled: true,
     flashAlpha: 0,
     flashColor: '#ffe8a3',
     overdriveTimer: 0,
@@ -754,6 +776,9 @@
     }
 
     titleOverlay.classList.add('hidden');
+    levelsOverlay.classList.add('hidden');
+    instructionsOverlay.classList.add('hidden');
+    settingsOverlay.classList.add('hidden');
     pauseOverlay.classList.add('hidden');
     gameOverOverlay.classList.add('hidden');
     hud.classList.remove('hidden');
@@ -770,6 +795,9 @@
     state.drag = null;
     setupMenuPreview();
     titleOverlay.classList.remove('hidden');
+    levelsOverlay.classList.add('hidden');
+    instructionsOverlay.classList.add('hidden');
+    settingsOverlay.classList.add('hidden');
     pauseOverlay.classList.add('hidden');
     gameOverOverlay.classList.add('hidden');
     hud.classList.add('hidden');
@@ -2317,20 +2345,91 @@
     }
   });
 
+  const MODE_LABELS = {
+    training: 'TRAINING · 5-COL',
+    voyage: 'VOYAGE · 5-COL',
+    storm: 'STORM · 7-COL',
+    blitz: 'BLITZ · 60s',
+  };
+
+  function refreshAllBests() {
+    if (bestTraining) bestTraining.textContent = loadBest('training').toLocaleString();
+    if (bestVoyage) bestVoyage.textContent = loadBest('voyage').toLocaleString();
+    if (bestStorm) bestStorm.textContent = loadBest('storm').toLocaleString();
+    if (bestBlitz) bestBlitz.textContent = loadBest('blitz').toLocaleString();
+    titleBestVal.textContent = loadBest(state.mode).toLocaleString();
+  }
+
+  function showMenuScreen(target) {
+    titleOverlay.classList.toggle('hidden', target !== 'home');
+    levelsOverlay.classList.toggle('hidden', target !== 'levels');
+    instructionsOverlay.classList.toggle('hidden', target !== 'instructions');
+    settingsOverlay.classList.toggle('hidden', target !== 'settings');
+    if (target === 'levels' || target === 'home') refreshAllBests();
+    AudioEngine.playTick(target === 'home' ? 360 : 480);
+  }
+
+  function syncSettingsUI() {
+    settingSoundState.textContent = AudioEngine.muted ? 'OFF' : 'ON';
+    settingSoundState.classList.toggle('off', AudioEngine.muted);
+    settingShakeState.textContent = state.shakeEnabled ? 'ON' : 'OFF';
+    settingShakeState.classList.toggle('off', !state.shakeEnabled);
+  }
+
   const setModeButtons = (mode) => {
     state.mode = mode;
     modeTrainingBtn.classList.toggle('active', mode === 'training');
     modeVoyageBtn.classList.toggle('active', mode === 'voyage');
     modeStormBtn.classList.toggle('active', mode === 'storm');
     modeBlitzBtn.classList.toggle('active', mode === 'blitz');
+    selectedModePill.innerHTML = `SELECTED: <strong>${MODE_LABELS[mode] || 'VOYAGE'}</strong>`;
     titleBestVal.textContent = loadBest(mode).toLocaleString();
     setupMenuPreview();
+    AudioEngine.playTick(420);
   };
 
   modeTrainingBtn.addEventListener('click', () => setModeButtons('training'));
   modeVoyageBtn.addEventListener('click', () => setModeButtons('voyage'));
   modeStormBtn.addEventListener('click', () => setModeButtons('storm'));
   modeBlitzBtn.addEventListener('click', () => setModeButtons('blitz'));
+
+  openLevelsBtn.addEventListener('click', () => showMenuScreen('levels'));
+  openInstructionsBtn.addEventListener('click', () => showMenuScreen('instructions'));
+  openSettingsBtn.addEventListener('click', () => {
+    syncSettingsUI();
+    settingResetState.textContent = 'CLEAR';
+    showMenuScreen('settings');
+  });
+  levelsBackBtn.addEventListener('click', () => showMenuScreen('home'));
+  levelsPlayBtn.addEventListener('click', () => startNewGame(state.mode));
+  instructionsBackBtn.addEventListener('click', () => showMenuScreen('home'));
+  settingsBackBtn.addEventListener('click', () => showMenuScreen('home'));
+
+  settingSoundBtn.addEventListener('click', () => {
+    AudioEngine.ensure();
+    AudioEngine.toggleMute();
+    syncSettingsUI();
+  });
+
+  settingShakeBtn.addEventListener('click', () => {
+    state.shakeEnabled = !state.shakeEnabled;
+    if (!state.shakeEnabled) state.shakeMag = 0;
+    syncSettingsUI();
+    AudioEngine.playTick(state.shakeEnabled ? 500 : 300);
+  });
+
+  settingResetBtn.addEventListener('click', () => {
+    try {
+      localStorage.removeItem(STORAGE_KEYS.training);
+      localStorage.removeItem(STORAGE_KEYS.voyage);
+      localStorage.removeItem(STORAGE_KEYS.storm);
+      localStorage.removeItem(STORAGE_KEYS.blitz);
+    } catch (_) {}
+    state.best = 0;
+    refreshAllBests();
+    settingResetState.textContent = 'DONE!';
+    AudioEngine.playTick(260);
+  });
 
   playBtn.addEventListener('click', () => startNewGame(state.mode));
   muteBtn.addEventListener('click', () => {
@@ -5067,8 +5166,8 @@
       // Atmospheric Sky-Whale Harbour background
       drawSkyAndAtmosphere();
 
-      const sx = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
-      const sy = state.shakeMag > 0 ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
+      const sx = (state.shakeEnabled && state.shakeMag > 0) ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
+      const sy = (state.shakeEnabled && state.shakeMag > 0) ? (Math.random() - 0.5) * 2 * state.shakeMag : 0;
 
       ctx.save();
       ctx.translate(view.offsetX + sx, view.offsetY + sy);
