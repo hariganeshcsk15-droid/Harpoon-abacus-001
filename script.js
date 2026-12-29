@@ -1426,6 +1426,7 @@
   }
 
   function resetDockTokens() {
+    const storm = state.mode === 'storm';
     for (const tk of state.dockTokens) {
       tk.xLocal = tk.homeX;
       tk.vx = 0;
@@ -1435,6 +1436,14 @@
       tk.fallY = 0;
       tk.fallAlpha = 1;
       tk.respawn = 0;
+      // In Storm Dock, lower-right balcony's inner rail opens up & left dock outer edge exposes!
+      if (tk.dock === 'subRight') {
+        tk.guardL = !storm;
+        tk.guardR = true;
+      } else if (tk.dock === 'leftMain') {
+        tk.guardL = !storm;
+        tk.guardR = false;
+      }
     }
   }
 
@@ -2511,10 +2520,14 @@
 
       // Wind gust force pushes exposed tokens toward unguarded ledges!
       if (state.phase === 'playing' && state.gust.phase === 'active' && tk.tethered <= 0) {
-        const accel = (state.mode === 'storm' ? 66 + Math.min(34, state.wave * 4.5) : 46 + Math.min(28, state.wave * 3.5)) * state.gust.dir;
+        const accel = (state.mode === 'storm' ? 78 + Math.min(38, state.wave * 5) : 46 + Math.min(28, state.wave * 3.5)) * state.gust.dir;
         tk.vx += accel * dt;
-        const maxV = state.mode === 'storm' ? 88 : 68;
+        const maxV = state.mode === 'storm' ? 98 : 68;
         tk.vx = clamp(tk.vx, -maxV, maxV);
+      } else if (state.phase === 'playing' && state.mode === 'storm' && tk.tethered <= 0) {
+        // Subtle continuous high-altitude crosswind drift even between Storm gusts!
+        tk.vx += state.gust.dir * 11 * dt;
+        tk.vx = clamp(tk.vx, -28, 28);
       } else if (tk.tethered > 0) {
         tk.xLocal = lerp(tk.xLocal, tk.homeX, 1 - Math.exp(-8 * dt));
         tk.vx = 0;
@@ -3617,10 +3630,15 @@
     ctx.fill();
     drawLantern(subLeftX + 96, subLeftY - 16, 0.65);
 
-    // --- LOWER-RIGHT GUARDED OBSERVATION LEDGE ---
+    // --- LOWER-RIGHT OBSERVATION LEDGE (guarded in Calm/Voyage, inner edge exposed in Storm!) ---
     drawFloatingRockIsland(subRightX + 56, subRightY + 11, 112, 54);
     drawWoodenDeck(subRightX, subRightY, 118, 11);
-    drawGuardRail(subRightX + 10, subRightX + 108, subRightY, false);
+    if (state.mode === 'storm') {
+      drawGuardRail(subRightX + 56, subRightX + 108, subRightY, false);
+      drawUnguardedEdge(subRightX + 2, subRightY, 32);
+    } else {
+      drawGuardRail(subRightX + 10, subRightX + 108, subRightY, false);
+    }
     drawLantern(subRightX + 16, subRightY - 30, 0.68);
 
     // --- Interactive Lightweight Dock Tokens (pushed by wind gusts toward unguarded ledges!) ---
@@ -4232,6 +4250,12 @@
       ctx.textBaseline = 'middle';
       ctx.fillText(allBal ? 'LOCKED' : 'LEDGER', FRAME_X + 34, MEDALLION_Y);
       ctx.fillText(`${balCount}/${NUM_RODS}`, FRAME_X + FRAME_W - 34, MEDALLION_Y);
+      if (state.mode === 'storm') {
+        const safeCount = state.dockTokens.filter((tk) => !tk.falling && tk.respawn <= 0).length;
+        ctx.fillStyle = safeCount <= 3 ? '#ff9d7d' : '#ffe8a8';
+        ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(`TOKENS ${safeCount}/${state.dockTokens.length}`, STAGE_W * 0.5, FRAME_Y + FRAME_H + 34);
+      }
       ctx.restore();
 
       for (let i = 0; i < NUM_RODS; i++) {
