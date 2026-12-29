@@ -18,9 +18,11 @@
   const modeTag = document.getElementById('modeTag');
   const waveLabel = document.getElementById('waveLabel');
   const balancedCountVal = document.getElementById('balancedCountVal');
+  const tokensLeftVal = document.getElementById('tokensLeftVal');
   const totalSumVal = document.getElementById('totalSumVal');
   const targetTotalVal = document.getElementById('targetTotalVal');
   const targetManifest = document.getElementById('targetManifest');
+  const windHudBadge = document.getElementById('windHudBadge');
   const tideFill = document.getElementById('tideFill');
   const tideText = document.getElementById('tideText');
   const livesRack = document.getElementById('livesRack');
@@ -908,15 +910,33 @@
   function updateHUD() {
     setTextCached('score', scoreVal, state.score.toLocaleString());
     setTextCached('best', bestVal, Math.max(state.best, state.score).toLocaleString());
-    setTextCached('mode', modeTag, state.mode === 'training' ? 'TRAINING' : state.mode === 'storm' ? 'STORM 7-COL' : state.mode === 'blitz' ? 'BLITZ' : 'VOYAGE');
-    setTextCached('wave', waveLabel, `WAVE ${state.wave}`);
+    const activeLvl = LEVELS[state.selectedLevel - 1] || LEVELS[0];
+    setTextCached('mode', modeTag, activeLvl.diff);
+    setTextCached('wave', waveLabel, `LVL ${activeLvl.id}`);
     const balancedCount = state.rods.filter((r) => rodValue(r) === r.target).length;
     setTextCached('balancedCount', balancedCountVal, `${balancedCount}/${state.rods.length || NUM_RODS}`);
+    const tokensTotal = state.dockTokens.length || 6;
+    const tokensSafe = state.dockTokens.filter((tk) => !tk.falling && tk.respawn <= 0).length;
+    if (tokensLeftVal) {
+      setTextCached('tokensLeft', tokensLeftVal, `${tokensSafe}/${tokensTotal}`);
+      tokensLeftVal.classList.toggle('warn', tokensSafe <= 3);
+    }
     const totalSum = state.rods.reduce((acc, r) => acc + rodValue(r), 0);
     const targetTotal = state.rods.reduce((acc, r) => acc + r.target, 0);
     setTextCached('totalSum', totalSumVal, String(totalSum));
     setTextCached('targetTotal', targetTotalVal, String(targetTotal));
-    setTextCached('manifest', targetManifest, state.rods.map((r) => (rodValue(r) === r.target ? '✓' : r.target)).join(''));
+    setTextCached('manifest', targetManifest, state.rods.map((r) => (rodValue(r) === r.target ? '✓' : r.target)).join('-'));
+    if (windHudBadge) {
+      const dirArrow = state.gust.dir > 0 ? '→' : '←';
+      const label = state.gust.phase === 'active'
+        ? `GUST ${dirArrow}`
+        : state.gust.phase === 'warning'
+          ? `⚠ ${dirArrow} ${state.gust.timer.toFixed(0)}s`
+          : 'CALM';
+      setTextCached('windBadge', windHudBadge, label);
+      windHudBadge.classList.toggle('warn', state.gust.phase === 'warning');
+      windHudBadge.classList.toggle('active', state.gust.phase === 'active');
+    }
 
     const ratio = state.tideMax > 0 ? clamp(state.tideTime / state.tideMax, 0, 1) : 0;
     const widthStr = `${(ratio * 100).toFixed(1)}%`;
