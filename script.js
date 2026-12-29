@@ -17,7 +17,9 @@
   const comboVal = document.getElementById('comboVal');
   const modeTag = document.getElementById('modeTag');
   const waveLabel = document.getElementById('waveLabel');
+  const balancedCountVal = document.getElementById('balancedCountVal');
   const totalSumVal = document.getElementById('totalSumVal');
+  const targetTotalVal = document.getElementById('targetTotalVal');
   const targetManifest = document.getElementById('targetManifest');
   const tideFill = document.getElementById('tideFill');
   const tideText = document.getElementById('tideText');
@@ -507,6 +509,8 @@
       earthVel: Array(EARTH_COUNT).fill(0),
       earthSquash: Array(EARTH_COUNT).fill(0),
       locked: false,
+      balanced: false,
+      scoredOnce: false,
       lockFlash: 0,
       lockTime: 0,
       jamFlash: 0,
@@ -645,9 +649,9 @@
     const demoTargets = [6, 3, 8, 5, 4];
     state.rods = demoTargets.map((t, i) => {
       const r = createRod(i, t);
-      if (i === 0) { r.heavenActive = true; r.earthActive = 1; r.locked = true; }
+      if (i === 0) { r.heavenActive = true; r.earthActive = 1; r.balanced = true; }
       if (i === 2) { r.heavenActive = true; r.earthActive = 2; }
-      if (i === 3) { r.heavenActive = true; r.earthActive = 0; r.locked = true; }
+      if (i === 3) { r.heavenActive = true; r.earthActive = 0; r.balanced = true; }
       snapBeadPositions(r);
       return r;
     });
@@ -707,9 +711,13 @@
     setTextCached('best', bestVal, Math.max(state.best, state.score).toLocaleString());
     setTextCached('mode', modeTag, state.mode === 'blitz' ? 'BLITZ' : 'VOYAGE');
     setTextCached('wave', waveLabel, `WAVE ${state.wave}`);
+    const balancedCount = state.rods.filter((r) => rodValue(r) === r.target).length;
+    setTextCached('balancedCount', balancedCountVal, `${balancedCount}/${state.rods.length || NUM_RODS}`);
     const totalSum = state.rods.reduce((acc, r) => acc + rodValue(r), 0);
+    const targetTotal = state.rods.reduce((acc, r) => acc + r.target, 0);
     setTextCached('totalSum', totalSumVal, String(totalSum));
-    setTextCached('manifest', targetManifest, state.rods.map((r) => (r.locked ? '•' : r.target)).join(''));
+    setTextCached('targetTotal', targetTotalVal, String(targetTotal));
+    setTextCached('manifest', targetManifest, state.rods.map((r) => (rodValue(r) === r.target ? '✓' : r.target)).join(''));
 
     const ratio = state.tideMax > 0 ? clamp(state.tideTime / state.tideMax, 0, 1) : 0;
     const widthStr = `${(ratio * 100).toFixed(1)}%`;
@@ -1060,8 +1068,26 @@
   }
 
   function checkRodMatch(rod) {
+    if (rod.locked) return;
+
     const val = rodValue(rod);
-    if (val !== rod.target) {
+    const isBalanced = val === rod.target;
+    const wasBalanced = rod.balanced;
+    rod.balanced = isBalanced;
+
+    // Column moved OUT of balance before ledger locked
+    if (wasBalanced && !isBalanced) {
+      if (val > rod.target) {
+        state.waveMistakes++;
+        spawnPopup(rod.x, MEDALLION_Y + 46, 'OVER!', '#ff9d7a', 14);
+      } else {
+        spawnPopup(rod.x, MEDALLION_Y + 46, 'UNBALANCED', '#ffd594', 13);
+      }
+      updateHUD();
+      return;
+    }
+
+    if (!isBalanced) {
       if (val > rod.target) {
         state.waveMistakes++;
         spawnPopup(rod.x, MEDALLION_Y + 46, 'OVER!', '#ff9d7a', 14);
@@ -1069,52 +1095,72 @@
       return;
     }
 
-    rod.locked = true;
+    // Ignore duplicate calls if already balanced
+    if (wasBalanced) return;
+
+    // IMMEDIATE FEEDBACK: Column is now balanced (stays movable until ENTIRE ledger matches!)
     rod.lockFlash = 1.0;
     rod.lockTime = 0;
     state.tutorialHintActive = false;
 
-    state.combo = Math.min(12, state.combo + 1);
-    state.maxCombo = Math.max(state.maxCombo, state.combo);
-    state.comboTimer = 5.4;
-
     const isSurge = rod.index === state.surgeRod;
-    const mult = (state.overdriveTimer > 0 ? 2 : 1) * (isSurge ? 2 : 1);
-    const basePts = 100 + rod.target * 15;
-    const pts = basePts * state.combo * mult;
-    state.score += pts;
+    if (!rod.scoredOnce) {
+      rod.scoredOnce = true;
+      state.combo = Math.min(12, state.combo + 1);
+      state.maxCombo = Math.max(state.maxCombo, state.combo);
+      state.comboTimer = 5.4;
 
-    if (state.combo >= 3) {
-      state.overdriveTimer = Math.max(state.overdriveTimer, 4.2);
+      const mult = (state.overdriveTimer > 0 ? 2 : 1) * (isSurge ? 2 : 1);
+      const basePts = 100 + rod.target * 15;
+      const pts = basePts * state.combo * mult;
+      state.score += pts;
+
+      if (state.combo >= 3) {
+        state.overdriveTimer = Math.max(state.overdriveTimer, 4.2);
+      }
+
+      if (isSurge) {
+        const open = state.rods.filter((r) => rodValue(r) !== r.target).map((r) => r.index);
+        state.surgeRod = open.length ? open[Math.floor(Math.random() * open.length)] : -1;
+      }
+
+      const tag = isSurge ? `SURGE +${pts}` : `BALANCED +${pts}`;
+      spawnPopup(rod.x, MEDALLION_Y - 12, tag, isSurge ? '#ffe685' : '#90ffda', isSurge ? 19 : 17);
+    } else {
+      spawnPopup(rod.x, MEDALLION_Y - 12, 'BALANCED ✓', '#90ffda', 16);
     }
 
-    if (isSurge) {
-      const open = state.rods.filter((r) => !r.locked).map((r) => r.index);
-      state.surgeRod = open.length ? open[Math.floor(Math.random() * open.length)] : -1;
-    }
-
-    state.hitstop = 0.036;
-    state.shakeMag = Math.max(state.shakeMag, 5.5);
-    AudioEngine.playLockChime(state.combo - 1);
+    state.hitstop = 0.032;
+    state.shakeMag = Math.max(state.shakeMag, 4.5);
+    AudioEngine.playLockChime(Math.max(0, state.combo - 1));
 
     spawnParticles(rod.x, MEDALLION_Y, 16, '#ffe59c', 220, Math.PI * 2, 0, 3.8);
     spawnParticles(rod.x, BEAM_Y + BEAM_H * 0.5, 14, '#6cf0c6', 190, Math.PI * 2, 0, 3.4);
     spawnRing(rod.x, MEDALLION_Y, isSurge ? '#ffe280' : '#6cf0c6', 64);
 
-    const tag = isSurge ? `SURGE +${pts}` : `+${pts}`;
-    spawnPopup(rod.x, MEDALLION_Y - 12, tag, isSurge ? '#ffe685' : '#90ffda', isSurge ? 21 : 19);
-
     updateHUD();
 
-    if (state.rods.every((r) => r.locked)) {
+    // Require EVERY necessary column to match simultaneously before the LEDGER locks!
+    if (state.rods.every((r) => rodValue(r) === r.target)) {
       triggerGrandReckoning();
     }
   }
 
   function triggerGrandReckoning() {
     state.phase = 'wave_clear';
-    state.waveClearTimer = 1.45;
+    state.waveClearTimer = 1.6;
     state.crabs = [];
+    state.drag = null;
+
+    // Now lock ALL 5 columns simultaneously as the Target Ledger seals shut!
+    for (const r of state.rods) {
+      r.locked = true;
+      r.balanced = true;
+      r.lockFlash = 1.0;
+      twangColumnCable(r.index, 11);
+      spawnParticles(r.x, MEDALLION_Y, 12, '#ffe899', 180, Math.PI * 2, 0, 3.4);
+      spawnRing(r.x, BEAM_Y + BEAM_H * 0.5, '#7effcf', 52);
+    }
 
     const perfectBonus = state.waveMistakes === 0 ? 350 + state.wave * 75 : 0;
     const tideBonus = Math.round(state.tideTime * 12);
@@ -1130,19 +1176,19 @@
       saveBest(state.mode, state.best);
     }
 
-    state.flashAlpha = 0.28;
+    state.flashAlpha = 0.3;
     state.flashColor = '#ffebb0';
-    state.shakeMag = Math.max(state.shakeMag, 8.5);
+    state.shakeMag = Math.max(state.shakeMag, 9.5);
     AudioEngine.playGrandReckoning();
 
     const cx = STAGE_W * 0.5;
     const cy = BEAM_Y + BEAM_H * 0.5;
-    spawnRing(cx, cy, '#ffe59c', 260);
-    spawnParticles(cx, cy, 42, '#ffe082', 340, Math.PI * 2, 0, 4.5);
-    spawnParticles(cx, cy, 24, '#6cf0c6', 270, Math.PI * 2, 0, 3.8);
-    spawnPopup(cx, BEAM_Y - 36, `GRAND RECKONING! +${waveBonus}`, '#fff2bd', 25);
+    spawnRing(cx, cy, '#ffe59c', 275);
+    spawnParticles(cx, cy, 46, '#ffe082', 340, Math.PI * 2, 0, 4.5);
+    spawnParticles(cx, cy, 28, '#6cf0c6', 270, Math.PI * 2, 0, 3.8);
+    spawnPopup(cx, BEAM_Y - 38, `LEDGER LOCKED! +${waveBonus}`, '#fff2bd', 26);
     if (perfectBonus > 0) {
-      spawnPopup(cx, BEAM_Y - 6, `CLEAN SWEEP +${perfectBonus}`, '#8affda', 17);
+      spawnPopup(cx, BEAM_Y - 6, `CLEAN BALANCE +${perfectBonus}`, '#8affda', 17);
     }
     updateHUD();
   }
@@ -1157,7 +1203,7 @@
     const occupied = new Set(state.crabs.map((c) => c.rod));
     const candidates = state.rods
       .filter((r) => !occupied.has(r.index))
-      .sort((a, b) => Number(b.locked) - Number(a.locked));
+      .sort((a, b) => Number(b.balanced) - Number(a.balanced));
     if (!candidates.length) return;
 
     const rod = candidates[Math.floor(Math.random() * Math.min(3, candidates.length))];
@@ -2072,6 +2118,7 @@
           if (rod.earthActive > 0) rod.earthActive--;
           else if (rod.heavenActive) rod.heavenActive = false;
           else rod.earthActive = Math.min(EARTH_COUNT, rod.earthActive + 1);
+          rod.balanced = rodValue(rod) === rod.target;
           state.combo = 0;
           state.waveMistakes++;
           state.shakeMag = Math.max(state.shakeMag, 8);
@@ -3073,7 +3120,7 @@
 
       // Main carved hardwood/brass rod
       const rGrad = ctx.createLinearGradient(rx - 6, 0, rx + 6, 0);
-      if (rod.locked) {
+      if (rod.locked || rod.balanced) {
         rGrad.addColorStop(0, '#2d7c64');
         rGrad.addColorStop(0.45, '#b8ffe3');
         rGrad.addColorStop(1, '#1d5342');
@@ -3219,16 +3266,39 @@
   }
 
   function drawMedallions() {
+    // Subtle carved Target Ledger brass backing rail spanning all 5 target medallions
+    const balCount = state.rods.filter((r) => rodValue(r) === r.target).length;
+    const allBal = balCount === state.rods.length && state.rods.length > 0;
+    roundRectPath(FRAME_X + 12, MEDALLION_Y - 12, FRAME_W - 24, 24, 12);
+    ctx.fillStyle = allBal ? 'rgba(20, 89, 71, 0.72)' : 'rgba(54, 32, 18, 0.62)';
+    ctx.fill();
+    ctx.strokeStyle = allBal ? '#8effd2' : 'rgba(235, 198, 122, 0.52)';
+    ctx.lineWidth = allBal ? 2.2 : 1.3;
+    ctx.stroke();
+
+    // Small crisp TARGET header tag on left edge of ledger bar
+    ctx.save();
+    ctx.fillStyle = allBal ? '#d4ffec' : '#fce5ab';
+    ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(allBal ? 'LOCKED' : 'LEDGER', FRAME_X + 34, MEDALLION_Y);
+    ctx.fillText(`${balCount}/${NUM_RODS}`, FRAME_X + FRAME_W - 34, MEDALLION_Y);
+    ctx.restore();
+
     for (let i = 0; i < NUM_RODS; i++) {
       const rod = state.rods[i];
+      const val = rodValue(rod);
+      const isBalanced = val === rod.target;
+      const diff = rod.target - val;
       const mx = rod.x;
       const my = MEDALLION_Y;
-      const isSurge = i === state.surgeRod && !rod.locked;
+      const isSurge = i === state.surgeRod && !isBalanced && !rod.locked;
       const isSelected = i === state.selectedRod && state.phase === 'playing';
       const r = isSelected ? 27 : 25;
 
       // Brass neck pedestal joining frame
-      ctx.fillStyle = '#996b27';
+      ctx.fillStyle = isBalanced || rod.locked ? '#2f9b76' : '#996b27';
       ctx.fillRect(mx - 6, my + 12, 12, FRAME_Y - my - 10);
 
       if (isSurge) {
@@ -3251,7 +3321,7 @@
       ctx.beginPath();
       ctx.arc(mx, my, r, 0, Math.PI * 2);
       const bezel = ctx.createRadialGradient(mx - 7, my - 8, 3, mx, my, r);
-      if (rod.locked) {
+      if (rod.locked || isBalanced) {
         bezel.addColorStop(0, '#a6ffdc');
         bezel.addColorStop(0.55, '#2fa880');
         bezel.addColorStop(1, '#14523d');
@@ -3259,6 +3329,10 @@
         bezel.addColorStop(0, '#fff7c7');
         bezel.addColorStop(0.55, '#f0b843');
         bezel.addColorStop(1, '#8c5612');
+      } else if (diff < 0) {
+        bezel.addColorStop(0, '#ffc7b8');
+        bezel.addColorStop(0.55, '#d45f45');
+        bezel.addColorStop(1, '#6e2315');
       } else {
         bezel.addColorStop(0, '#fff2c8');
         bezel.addColorStop(0.55, '#c9933c');
@@ -3268,10 +3342,10 @@
       ctx.fill();
       ctx.restore();
 
-      // Inner ivory parchment dial
+      // Inner ivory parchment dial (ALWAYS keeps target numeral visible; check badge when balanced!)
       ctx.beginPath();
       ctx.arc(mx, my, r - 4.5, 0, Math.PI * 2);
-      ctx.fillStyle = rod.locked ? '#114d3b' : PAL.parchment;
+      ctx.fillStyle = rod.locked ? '#114d3b' : isBalanced ? '#165e47' : PAL.parchment;
       ctx.fill();
 
       ctx.textAlign = 'center';
@@ -3286,13 +3360,26 @@
         ctx.lineTo(mx - 2, my + 7);
         ctx.lineTo(mx + 9, my - 6);
         ctx.stroke();
+      } else if (isBalanced) {
+        ctx.fillStyle = '#e0fff2';
+        ctx.font = '800 20px Georgia, "Palatino Linotype", serif';
+        ctx.fillText(String(rod.target), mx - 4, my + 1);
+        ctx.fillStyle = '#86ffd1';
+        ctx.font = '900 11px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText('✓', mx + 10, my - 6);
       } else {
         ctx.fillStyle = isSurge ? '#7a3d00' : PAL.inkWarm;
         ctx.font = '800 22px Georgia, "Palatino Linotype", serif';
         ctx.fillText(String(rod.target), mx, my + 1);
       }
 
-      if (isSurge) {
+      // Live delta pill floating cleanly right above each medallion during play
+      if (state.phase === 'playing') {
+        const label = isBalanced ? 'BALANCED' : diff > 0 ? `+${diff}` : String(diff);
+        ctx.fillStyle = isBalanced ? '#8fffd4' : diff > 0 ? '#ffe8a8' : '#ffb096';
+        ctx.font = '900 9.5px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText(label, mx, my - r - 8);
+      } else if (isSurge) {
         ctx.fillStyle = '#fff0a4';
         ctx.font = '900 10px "Segoe UI", system-ui, sans-serif';
         ctx.fillText('×2', mx, my - r - 8);
@@ -3385,7 +3472,7 @@
         'heaven',
         rod.heavenActive,
         hovHeaven,
-        rod.locked,
+        rod.locked || rod.balanced,
         rod.heavenSquash
       );
 
@@ -3405,7 +3492,7 @@
           'earth',
           isActive,
           hovEarth,
-          rod.locked,
+          rod.locked || rod.balanced,
           rod.earthSquash[b]
         );
       }
