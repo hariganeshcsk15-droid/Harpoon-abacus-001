@@ -310,7 +310,9 @@
     winchAngle: 0,
     pointerStage: { x: ROD_XS[2], y: RAIL_Y, inside: false },
     hoverTarget: null,
-    drag: null, // { rod, kind: 'heaven'|'earth', index, startX, startY, currX, currY, moved, targetRod, overStretch }
+    selectedBead: { kind: 'earth', index: 0 }, // active focused bead on selectedRod
+    inspectCol: -1, // -1 hidden, or 0..4 column index being inspected
+    drag: null, // { rod, kind: 'heaven'|'earth', index, startX, startY, currX, currY, targetY, moved, targetRod, overStretch }
     colPulleyAngles: Array(NUM_RODS).fill(0),
     colCableAmp: Array(NUM_RODS).fill(0),
     colCablePhase: Array(NUM_RODS).fill(0),
@@ -607,6 +609,8 @@
     state.transfers = [];
     state.colCableAmp = Array(NUM_RODS).fill(0);
     state.selectedRod = 2;
+    state.selectedBead = { kind: 'earth', index: 0 };
+    state.inspectCol = -1;
     state.carriageX = ROD_XS[2];
     state.prevCarriageX = ROD_XS[2];
     state.carriageRecoil = 0;
@@ -657,6 +661,8 @@
     });
     state.surgeRod = -1;
     state.selectedRod = 2;
+    state.selectedBead = { kind: 'earth', index: 0 };
+    state.inspectCol = -1;
     state.carriageX = ROD_XS[2];
     state.prevCarriageX = ROD_XS[2];
   }
@@ -1275,7 +1281,15 @@
       }
     }
 
-    // 3. Collectibles & hazards
+    // 3. Clickable inlaid column footer plaques (inspect numerical column!)
+    const py = FRAME_Y + FRAME_H + 1;
+    for (let i = 0; i < NUM_RODS; i++) {
+      if (Math.abs(sx - ROD_XS[i]) <= 39 && sy >= py - 2 && sy <= py + 23) {
+        return { type: 'inspect_plaque', rod: i };
+      }
+    }
+
+    // 4. Collectibles & hazards
     for (const p of state.pearls) {
       if (Math.hypot(sx - p.x, sy - p.y) <= p.r + 18) {
         return { type: 'pearl', entityId: p.id, x: p.x, y: p.y, rod: findNearestRod(p.x) };
@@ -1331,6 +1345,14 @@
       twangColumnCable(hit.rod, 8.5);
       AudioEngine.playWinchRatchet(!isRightClick);
       stepRodValue(hit.rod, isRightClick ? -1 : 1);
+      return;
+    }
+
+    // Interactive Per-Column Footer Plaque (click to inspect numerical column details)
+    if (hit && hit.type === 'inspect_plaque') {
+      state.selectedRod = hit.rod;
+      state.inspectCol = state.inspectCol === hit.rod ? -1 : hit.rod;
+      AudioEngine.playTick(state.inspectCol >= 0 ? 520 : 340);
       return;
     }
 
@@ -1503,7 +1525,6 @@
     if (d.kind === 'heaven') {
       const minY = heavenRestY(false);
       const maxY = heavenRestY(true);
-      // Elastic resistance when over-stretching past cable stops
       let clampedY = sy;
       let over = 0;
       if (sy < minY) {
@@ -1514,10 +1535,8 @@
         clampedY = maxY + Math.min(28, over * 0.38);
       }
       d.overStretch = over;
-      rod.heavenY = clampedY;
-      rod.heavenVel = 0;
+      d.targetY = clampedY;
 
-      // Tension snap when pulled sharply past anchor stop!
       if (over > 62) {
         const snapY = clampedY;
         state.drag = null;
@@ -1558,8 +1577,7 @@
         clampedY = botLimit + Math.min(26, over * 0.38);
       }
       d.overStretch = over;
-      rod.earthY[idx] = clampedY;
-      rod.earthVel[idx] = 0;
+      d.targetY = clampedY;
 
       if (over > 62) {
         const snapY = clampedY;
@@ -1669,9 +1687,10 @@
 
     if (state.phase === 'playing') {
       state.hoverTarget = getHoverTarget(pt.x, pt.y);
-      if (state.hoverTarget && (state.hoverTarget.type === 'col_pulley' || state.hoverTarget.type === 'master_winch')) {
+      const ht = state.hoverTarget;
+      if (ht && (ht.type === 'col_pulley' || ht.type === 'master_winch' || ht.type === 'inspect_plaque')) {
         canvas.style.cursor = 'pointer';
-      } else if (state.hoverTarget && (state.hoverTarget.type === 'heaven' || state.hoverTarget.type === 'earth_bead')) {
+      } else if (ht && (ht.type === 'heaven' || ht.type === 'earth_bead')) {
         canvas.style.cursor = 'grab';
       } else {
         canvas.style.cursor = 'crosshair';
@@ -1680,6 +1699,7 @@
       if (Math.abs(pt.x - ROD_XS[nearest]) <= ROD_SPACING * 0.56) {
         if (state.selectedRod !== nearest) {
           state.selectedRod = nearest;
+          if (state.inspectCol >= 0) state.inspectCol = nearest;
           AudioEngine.playTick(280 + nearest * 24);
         }
       }
@@ -1705,6 +1725,11 @@
       if (rod && !rod.locked) {
         flushPendingHarpoon();
         state.selectedRod = hit.rod;
+        state.selectedBead = {
+          kind: hit.type === 'heaven' ? 'heaven' : 'earth',
+          index: hit.index ?? 0,
+        };
+        if (state.inspectCol >= 0) state.inspectCol = hit.rod;
         state.drag = {
           rod: hit.rod,
           kind: hit.type === 'heaven' ? 'heaven' : 'earth',
@@ -1713,6 +1738,7 @@
           startY: pt.y,
           currX: pt.x,
           currY: pt.y,
+          targetY: hit.type === 'heaven' ? rod.heavenY : rod.earthY[hit.index ?? 0],
           moved: false,
           targetRod: hit.rod,
           overStretch: 0,
@@ -1748,7 +1774,7 @@
   window.addEventListener('keydown', (e) => {
     const key = e.key.toLowerCase();
 
-    if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' '].includes(key)) {
+    if (['arrowleft', 'arrowright', 'arrowup', 'arrowdown', ' ', 'tab'].includes(key)) {
       e.preventDefault();
     }
 
@@ -1758,7 +1784,17 @@
       return;
     }
 
-    if (key === 'p' || key === 'escape') {
+    if (key === 'escape') {
+      if (state.inspectCol >= 0) {
+        state.inspectCol = -1;
+        AudioEngine.playTick(320);
+        return;
+      }
+      if (state.phase === 'playing' || state.phase === 'paused') togglePause();
+      return;
+    }
+
+    if (key === 'p') {
       if (state.phase === 'playing' || state.phase === 'paused') togglePause();
       return;
     }
@@ -1776,23 +1812,80 @@
     if (state.phase !== 'playing') return;
     AudioEngine.ensure();
 
+    // Bead focus order: 0 = heaven(5), 1..4 = earth(0..3)
+    const currSlot = state.selectedBead.kind === 'heaven' ? 0 : 1 + state.selectedBead.index;
+    const setSlot = (slot) => {
+      const clamped = clamp(slot, 0, EARTH_COUNT);
+      state.selectedBead = clamped === 0
+        ? { kind: 'heaven', index: 0 }
+        : { kind: 'earth', index: clamped - 1 };
+    };
+
     if (key === 'arrowleft' || key === 'a') {
       state.selectedRod = Math.max(0, state.selectedRod - 1);
+      if (state.inspectCol >= 0) state.inspectCol = state.selectedRod;
       AudioEngine.playTick(280 + state.selectedRod * 24);
     } else if (key === 'arrowright' || key === 'd') {
       state.selectedRod = Math.min(NUM_RODS - 1, state.selectedRod + 1);
+      if (state.inspectCol >= 0) state.inspectCol = state.selectedRod;
       AudioEngine.playTick(280 + state.selectedRod * 24);
+    } else if (key === 'arrowup' || key === 'w') {
+      if (e.shiftKey) {
+        fireHarpoon({ type: 'heaven_toggle', rod: state.selectedRod });
+      } else {
+        setSlot(currSlot - 1);
+        AudioEngine.playTick(420 - currSlot * 22);
+      }
+    } else if (key === 'arrowdown' || key === 's') {
+      if (e.shiftKey) {
+        fireHarpoon({ type: 'earth_down', rod: state.selectedRod });
+      } else {
+        setSlot(currSlot + 1);
+        AudioEngine.playTick(320 + currSlot * 22);
+      }
     } else if (key === ' ' || key === 'enter') {
       const crab = state.crabs.find((c) => c.rod === state.selectedRod);
       if (crab) {
         fireHarpoon({ type: 'crab', entityId: crab.id, x: crab.x, y: crab.y, rod: crab.rod });
+      } else if (state.selectedBead.kind === 'heaven') {
+        fireHarpoon({ type: 'heaven_toggle', rod: state.selectedRod });
       } else {
-        fireHarpoon({ type: 'earth_up', rod: state.selectedRod });
+        const rod = state.rods[state.selectedRod];
+        const idx = state.selectedBead.index;
+        const newCount = idx < rod.earthActive ? idx : idx + 1;
+        fireHarpoon({ type: 'earth_set', rod: state.selectedRod, index: idx, newCount });
       }
-    } else if (key === 'arrowup' || key === 'w') {
-      fireHarpoon({ type: 'heaven_toggle', rod: state.selectedRod });
-    } else if (key === 'arrowdown' || key === 's') {
-      fireHarpoon({ type: 'earth_down', rod: state.selectedRod });
+    } else if (key === '[') {
+      const dst = Math.max(0, state.selectedRod - 1);
+      if (performValueTransfer(state.selectedRod, dst, state.selectedBead.kind)) {
+        state.selectedRod = dst;
+        if (state.inspectCol >= 0) state.inspectCol = dst;
+      } else {
+        AudioEngine.playCableSnap();
+        twangColumnCable(state.selectedRod, 8);
+      }
+    } else if (key === ']') {
+      const dst = Math.min(NUM_RODS - 1, state.selectedRod + 1);
+      if (performValueTransfer(state.selectedRod, dst, state.selectedBead.kind)) {
+        state.selectedRod = dst;
+        if (state.inspectCol >= 0) state.inspectCol = dst;
+      } else {
+        AudioEngine.playCableSnap();
+        twangColumnCable(state.selectedRod, 8);
+      }
+    } else if (key === 'h') {
+      state.colPulleyAngles[state.selectedRod] += 1.8;
+      twangColumnCable(state.selectedRod, 8);
+      AudioEngine.playWinchRatchet(true);
+      stepRodValue(state.selectedRod, 1);
+    } else if (key === 'u') {
+      state.colPulleyAngles[state.selectedRod] -= 1.8;
+      twangColumnCable(state.selectedRod, 8);
+      AudioEngine.playWinchRatchet(false);
+      stepRodValue(state.selectedRod, -1);
+    } else if (key === 'i' || key === 'tab') {
+      state.inspectCol = state.inspectCol === state.selectedRod ? -1 : state.selectedRod;
+      AudioEngine.playTick(state.inspectCol >= 0 ? 520 : 340);
     } else if (key === 'e' || key === 'q') {
       fireHarpoon({ type: 'clear', rod: state.selectedRod });
     } else if (key === '+' || key === '=') {
@@ -1801,6 +1894,7 @@
       stepRodValue(state.selectedRod, -1);
     } else if (key >= '1' && key <= '5') {
       state.selectedRod = parseInt(key, 10) - 1;
+      if (state.inspectCol >= 0) state.inspectCol = state.selectedRod;
       AudioEngine.playTick(280 + state.selectedRod * 24);
     }
   });
@@ -1932,9 +2026,13 @@
       rod.jamFlash = Math.max(0, rod.jamFlash - dt * 2.2);
       if (rod.locked) rod.lockTime += dt;
 
-      // Heaven bead spring (skip when directly dragged by pointer)
+      // Heaven bead spring (smooth damped glide when dragged)
       const isDraggingHeaven = state.drag && state.drag.rod === rod.index && state.drag.kind === 'heaven' && state.drag.moved;
-      if (!isDraggingHeaven) {
+      if (isDraggingHeaven) {
+        const dragK = 1 - Math.exp(-28 * dt);
+        rod.heavenY = lerp(rod.heavenY, state.drag.targetY, dragK);
+        rod.heavenVel = 0;
+      } else {
         const hGoal = heavenRestY(rod.heavenActive);
         const hForce = (hGoal - rod.heavenY) * 280;
         rod.heavenVel = (rod.heavenVel + hForce * dt) * Math.exp(-15 * dt);
@@ -1946,11 +2044,15 @@
       }
       rod.heavenSquash = Math.max(0, rod.heavenSquash - dt * 2.2);
 
-      // Earth bead springs (skip actively dragged bead)
+      // Earth bead springs (smooth damped glide when dragged)
       const isDraggingEarth = state.drag && state.drag.rod === rod.index && state.drag.kind === 'earth' && state.drag.moved;
       for (let i = 0; i < EARTH_COUNT; i++) {
         const isHeld = isDraggingEarth && i === state.drag.index;
-        if (!isHeld) {
+        if (isHeld) {
+          const dragK = 1 - Math.exp(-28 * dt);
+          rod.earthY[i] = lerp(rod.earthY[i], state.drag.targetY, dragK);
+          rod.earthVel[i] = 0;
+        } else {
           const goal = earthRestY(i, i < rod.earthActive);
           const force = (goal - rod.earthY[i]) * 310;
           rod.earthVel[i] = (rod.earthVel[i] + force * dt) * Math.exp(-16 * dt);
@@ -3161,19 +3263,43 @@
         ctx.fillRect(rx - 44, FRAME_Y + 2, 88, FRAME_H - 4);
       }
 
+      // Animated tension shimmer pips on active column cables
+      if (isActive || isDraggedCol) {
+        ctx.save();
+        ctx.fillStyle = isDraggedCol ? '#fff0aa' : 'rgba(255, 232, 160, 0.55)';
+        const dir = state.drag && state.drag.moved ? Math.sign(state.drag.currY - state.drag.startY) || -1 : -1;
+        for (let t = 0; t < 3; t++) {
+          const phase = ((state.time * 0.9 * dir + t / 3) % 1 + 1) % 1;
+          const pyDot = FRAME_Y + 12 + phase * (FRAME_H - 24);
+          ctx.beginPath();
+          ctx.arc(rx - 14, pyDot, 1.9, 0, Math.PI * 2);
+          ctx.arc(rx + 14, pyDot, 1.9, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+
       // Interactive per-column spinning pulley wheel at top frame rail!
       const hovPulley = state.hoverTarget && state.hoverTarget.type === 'col_pulley' && state.hoverTarget.rod === i;
       if (hovPulley || isTransferTarget) {
         ctx.beginPath();
         ctx.arc(rx, FRAME_Y - 1, 13.5, 0, Math.PI * 2);
-        ctx.fillStyle = isTransferTarget ? 'rgba(116, 255, 206, 0.28)' : 'rgba(255, 232, 152, 0.28)';
+        ctx.fillStyle = isTransferTarget ? 'rgba(116, 255, 206, 0.28)' : 'rgba(255, 232, 152, 0.34)';
         ctx.fill();
+        if (hovPulley) {
+          ctx.fillStyle = '#fff5cf';
+          ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText('WINCH ▲', rx, FRAME_Y - 18);
+        }
       }
       drawPulleyWheel(rx, FRAME_Y - 1, hovPulley ? 10.5 : 8.5, state.colPulleyAngles[i] || 0);
 
-      // Carved inlaid column footer odometer plaque (Roman column index + LIVE numerical sum)
+      // Carved inlaid column footer odometer plaque (click to INSPECT numerical column!)
       const colSum = rodValue(rod);
       const colMatch = colSum === rod.target;
+      const hovPlaque = state.hoverTarget && state.hoverTarget.type === 'inspect_plaque' && state.hoverTarget.rod === i;
+      const isInspected = state.inspectCol === i;
       const pw = 76;
       const ph = 20;
       const py = FRAME_Y + FRAME_H + 1;
@@ -3186,14 +3312,18 @@
         ? '#6c2419'
         : '#1e2a36';
       ctx.fill();
-      ctx.strokeStyle = rod.locked || colMatch
+      ctx.strokeStyle = isInspected
+        ? '#fff3b8'
+        : rod.locked || colMatch
         ? '#7effcf'
         : colSum > rod.target
         ? '#ff9475'
+        : hovPlaque
+        ? '#fff0b8'
         : isActive
         ? '#fce5ab'
         : 'rgba(220, 168, 82, 0.72)';
-      ctx.lineWidth = isActive ? 1.9 : 1.3;
+      ctx.lineWidth = isInspected || hovPlaque ? 2.4 : isActive ? 1.9 : 1.3;
       ctx.stroke();
 
       ctx.textAlign = 'center';
@@ -3204,6 +3334,12 @@
       ctx.fillStyle = rod.locked || colMatch ? '#dfffef' : colSum > rod.target ? '#ffc9ba' : '#fff5de';
       ctx.font = '800 12.5px "Segoe UI", system-ui, sans-serif';
       ctx.fillText(String(colSum), rx + 12, py + 10.5);
+
+      if (hovPlaque && !isInspected) {
+        ctx.fillStyle = '#ffe9a6';
+        ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText('INSPECT', rx, py + ph + 9);
+      }
     }
 
     // Carved Mahogany & Brass Reckoning Beam
@@ -3459,39 +3595,52 @@
   function drawBeads() {
     for (let i = 0; i < NUM_RODS; i++) {
       const rod = state.rods[i];
+      const isSelectedCol = i === state.selectedRod && state.phase === 'playing';
+      const isSelHeaven = isSelectedCol && state.selectedBead.kind === 'heaven';
       const hovHeaven =
         state.hoverTarget &&
         state.hoverTarget.type === 'heaven' &&
         state.hoverTarget.rod === i;
+      const dragHeaven =
+        state.drag && state.drag.rod === i && state.drag.kind === 'heaven' && state.drag.moved;
 
+      if (isSelHeaven || dragHeaven) {
+        drawSelectedBeadReticle(rod.x, rod.heavenY, BEAD_RX + 10, BEAD_RY_HEAVEN + 6, dragHeaven);
+      }
       drawSorobanBead(
         rod.x,
         rod.heavenY,
-        BEAD_RX + 4,
-        BEAD_RY_HEAVEN,
+        BEAD_RX + (dragHeaven ? 7 : hovHeaven ? 5.5 : 4),
+        BEAD_RY_HEAVEN + (dragHeaven ? 1.5 : 0),
         'heaven',
         rod.heavenActive,
-        hovHeaven,
+        hovHeaven || isSelHeaven,
         rod.locked || rod.balanced,
         rod.heavenSquash
       );
 
       for (let b = 0; b < EARTH_COUNT; b++) {
         const isActive = b < rod.earthActive;
+        const isSelEarth = isSelectedCol && state.selectedBead.kind === 'earth' && state.selectedBead.index === b;
         const hovEarth =
           state.hoverTarget &&
           state.hoverTarget.type === 'earth_bead' &&
           state.hoverTarget.rod === i &&
           state.hoverTarget.index === b;
+        const dragEarth =
+          state.drag && state.drag.rod === i && state.drag.kind === 'earth' && state.drag.index === b && state.drag.moved;
 
+        if (isSelEarth || dragEarth) {
+          drawSelectedBeadReticle(rod.x, rod.earthY[b], BEAD_RX + 7, BEAD_RY_EARTH + 6, dragEarth);
+        }
         drawSorobanBead(
           rod.x,
           rod.earthY[b],
-          BEAD_RX,
-          BEAD_RY_EARTH,
+          BEAD_RX + (dragEarth ? 3 : hovEarth ? 1.5 : 0),
+          BEAD_RY_EARTH + (dragEarth ? 1.2 : 0),
           'earth',
           isActive,
-          hovEarth,
+          hovEarth || isSelEarth,
           rod.locked || rod.balanced,
           rod.earthSquash[b]
         );
@@ -3519,6 +3668,94 @@
         ctx.restore();
       }
     }
+  }
+
+  function drawSelectedBeadReticle(x, y, rx, ry, isDragging = false) {
+    const pulse = 0.55 + 0.3 * Math.sin(state.time * 7);
+    ctx.save();
+    ctx.translate(x, y);
+    ctx.strokeStyle = isDragging ? '#fff09e' : `rgba(255, 232, 148, ${pulse})`;
+    ctx.lineWidth = isDragging ? 2.6 : 1.9;
+    ctx.setLineDash([6, 4]);
+    ctx.lineDashOffset = -state.time * 18;
+    roundRectPath(-rx, -ry, rx * 2, ry * 2, 12);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
+  function drawColumnInspector() {
+    if (state.phase !== 'playing' || state.inspectCol < 0) return;
+    const rod = state.rods[state.inspectCol];
+    if (!rod) return;
+
+    const val = rodValue(rod);
+    const diff = rod.target - val;
+    const isBalanced = diff === 0;
+    const cardW = 166;
+    const cardH = 122;
+    const placeRight = state.inspectCol < 3;
+    const cx = placeRight
+      ? Math.min(FRAME_X + FRAME_W - cardW - 6, rod.x + 56)
+      : Math.max(FRAME_X + 6, rod.x - cardW - 56);
+    const cy = BEAM_Y + BEAM_H + 18;
+
+    ctx.save();
+    ctx.strokeStyle = 'rgba(255, 232, 152, 0.72)';
+    ctx.lineWidth = 1.6;
+    ctx.setLineDash([4, 3]);
+    ctx.beginPath();
+    ctx.moveTo(rod.x, cy + 16);
+    ctx.lineTo(placeRight ? cx : cx + cardW, cy + 16);
+    ctx.stroke();
+    ctx.setLineDash([]);
+
+    ctx.shadowColor = 'rgba(10, 18, 28, 0.52)';
+    ctx.shadowBlur = 18;
+    ctx.shadowOffsetY = 6;
+    roundRectPath(cx, cy, cardW, cardH, 12);
+    ctx.fillStyle = 'rgba(26, 36, 48, 0.94)';
+    ctx.fill();
+    ctx.shadowColor = 'transparent';
+    ctx.strokeStyle = isBalanced ? '#7effcf' : '#e8c474';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.fillStyle = isBalanced ? '#8affd4' : '#fce5ab';
+    ctx.font = '800 10.5px Georgia, "Palatino Linotype", serif';
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(`COLUMN ${ROMAN_COLS[rod.index]} · INSPECT`, cx + 11, cy + 16);
+
+    ctx.strokeStyle = 'rgba(235, 198, 122, 0.24)';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(cx + 10, cy + 28);
+    ctx.lineTo(cx + cardW - 10, cy + 28);
+    ctx.stroke();
+
+    const rows = [
+      ['Target', String(rod.target), '#ffe8a8'],
+      ['Current Sum', String(val), isBalanced ? '#8affd4' : diff < 0 ? '#ffb096' : '#fff5de'],
+      ['Delta', isBalanced ? 'BALANCED ✓' : diff > 0 ? `NEED +${diff}` : `OVER ${diff}`, isBalanced ? '#8affd4' : diff < 0 ? '#ff9d7d' : '#fce5ab'],
+      ['Heaven (5)', `${rod.heavenActive ? 1 : 0} × 5 = ${rod.heavenActive ? 5 : 0}`, '#f7be72'],
+      ['Earth (1)', `${rod.earthActive} × 1 = ${rod.earthActive}`, '#72e3d4'],
+    ];
+
+    rows.forEach(([k, v, col], idx) => {
+      const ry = cy + 43 + idx * 16;
+      ctx.fillStyle = 'rgba(248, 236, 212, 0.72)';
+      ctx.font = '600 10.5px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'left';
+      ctx.fillText(k, cx + 11, ry);
+
+      ctx.fillStyle = col;
+      ctx.font = '800 10.5px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'right';
+      ctx.fillText(v, cx + cardW - 11, ry);
+    });
+
+    ctx.restore();
   }
 
   function drawCrabsAndPearls() {
@@ -3894,6 +4131,7 @@
     drawBeads();
     drawCrabsAndPearls();
     drawHarpoonAndRail();
+    drawColumnInspector();
     drawEffects();
 
     ctx.restore();
