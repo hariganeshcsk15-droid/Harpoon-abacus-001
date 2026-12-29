@@ -3,14 +3,14 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-  <title>G1689 · Harpoon Abacus</title>
+  <title>G1689 · Harpoon Abacus — Sky-Whale Cloud Dock</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
   <div id="app" class="app">
-    <canvas id="gameCanvas" aria-label="G1689 Harpoon Abacus game board"></canvas>
+    <canvas id="gameCanvas" aria-label="G1689 Harpoon Abacus sky-whale cloud dock puzzle game"></canvas>
 
-    <!-- Top Maritime Brass HUD -->
+    <!-- Top Brass-and-Walnut Instrument HUD -->
     <header id="hud" class="hud hidden" aria-live="polite">
       <div class="hud-cluster hud-left">
         <div class="hud-pill">
@@ -34,14 +34,14 @@
           <span class="hud-divider">·</span>
           <span id="targetManifest" class="manifest-digits">00000</span>
         </div>
-        <div class="tide-track" aria-label="Tide timer">
+        <div class="tide-track" aria-label="Cloud wind timer">
           <div id="tideFill" class="tide-fill"></div>
           <span id="tideText" class="tide-text">45.0s</span>
         </div>
       </div>
 
       <div class="hud-cluster hud-right">
-        <div id="livesRack" class="lives-rack" aria-label="Hull rivets">
+        <div id="livesRack" class="lives-rack" aria-label="Mooring rivets">
           <span class="rivet" data-index="0"></span>
           <span class="rivet" data-index="1"></span>
           <span class="rivet" data-index="2"></span>
@@ -63,9 +63,9 @@
       </div>
     </header>
 
-    <!-- Bottom Compact Controls Bar -->
+    <!-- Bottom Compact Controls Strip -->
     <footer id="controlsBar" class="controls-bar hidden">
-      <span class="ctrl-item"><kbd>←</kbd><kbd>→</kbd> Slide</span>
+      <span class="ctrl-item"><kbd>←</kbd><kbd>→</kbd> Winch</span>
       <span class="ctrl-sep">·</span>
       <span class="ctrl-item"><kbd>Space</kbd> / Click <b>+1</b></span>
       <span class="ctrl-sep">·</span>
@@ -73,28 +73,28 @@
       <span class="ctrl-sep">·</span>
       <span class="ctrl-item"><kbd>↓</kbd> / R-Click <b>−1</b></span>
       <span class="ctrl-sep">·</span>
-      <span class="ctrl-item"><kbd>E</kbd> Clear Rod</span>
+      <span class="ctrl-item"><kbd>E</kbd> Clear Col</span>
     </footer>
 
     <!-- Start / Title Overlay -->
     <section id="titleOverlay" class="overlay">
       <div class="card card-title">
-        <div class="emblem-code">G1689</div>
+        <div class="emblem-code">G1689 · SKY-WHALE DOCK</div>
         <h1 class="game-title">HARPOON ABACUS</h1>
-        <p class="game-tagline">Skew the earth beads. Snatch the five. Seal the brass manifest before the tide turns.</p>
+        <p class="game-tagline">Slide the cedar beads. Winch the fives. Seal every numerical column before the sky-whale departs.</p>
 
         <div class="mode-switch" role="radiogroup" aria-label="Game mode">
           <button id="modeVoyageBtn" class="mode-btn active" type="button" data-mode="voyage">VOYAGE</button>
           <button id="modeBlitzBtn" class="mode-btn" type="button" data-mode="blitz">BLITZ 60s</button>
         </div>
 
-        <button id="playBtn" class="primary-btn" type="button">LAUNCH HARPOON</button>
+        <button id="playBtn" class="primary-btn" type="button">LAUNCH WINCH</button>
 
         <div class="legend-row">
           <span class="legend-chip"><span class="bead-dot dot-earth"></span> Earth = 1</span>
           <span class="legend-chip"><span class="bead-dot dot-heaven"></span> Heaven = 5</span>
-          <span class="legend-chip"><span class="bead-dot dot-crab"></span> Crab = Shoot!</span>
-          <span class="legend-chip"><span class="bead-dot dot-pearl"></span> Pearl = +5s</span>
+          <span class="legend-chip"><span class="bead-dot dot-crab"></span> Beetle = Fire!</span>
+          <span class="legend-chip"><span class="bead-dot dot-pearl"></span> Amber = +5s</span>
         </div>
 
         <div class="best-ribbon">
@@ -106,8 +106,8 @@
     <!-- Pause Overlay -->
     <section id="pauseOverlay" class="overlay hidden">
       <div class="card card-compact">
-        <div class="emblem-code">PAUSED</div>
-        <h2 class="overlay-heading">HARPOON LOCKED</h2>
+        <div class="emblem-code">MOORED</div>
+        <h2 class="overlay-heading">WINCH LOCKED</h2>
         <div class="btn-stack">
           <button id="resumeBtn" class="primary-btn" type="button">RESUME</button>
           <button id="restartFromPauseBtn" class="secondary-btn" type="button">RESTART</button>
@@ -119,8 +119,8 @@
     <!-- Game Over Overlay -->
     <section id="gameOverOverlay" class="overlay hidden">
       <div class="card card-compact">
-        <div id="goBadge" class="emblem-code">VOYAGE ENDED</div>
-        <h2 id="goHeading" class="overlay-heading">TIDE OVERRUN</h2>
+        <div id="goBadge" class="emblem-code">DOCK CLOSED</div>
+        <h2 id="goHeading" class="overlay-heading">WINDS SHIFTED</h2>
         <div id="newBestBanner" class="new-best-banner hidden">★ NEW HIGH SCORE ★</div>
         <div class="stats-grid">
           <div class="stat-box">
