@@ -274,6 +274,27 @@
       this.playTone({ freq: 440, endFreq: 660, type: 'triangle', gain: 0.1, dur: 0.11 });
       this.playTone({ freq: 660, endFreq: 880, type: 'sine', gain: 0.08, dur: 0.16, delay: 0.05 });
     },
+
+    playGustWarning() {
+      this.playTone({ freq: 330, endFreq: 495, type: 'sine', gain: 0.07, dur: 0.24 });
+      this.playTone({ freq: 495, endFreq: 620, type: 'triangle', gain: 0.05, dur: 0.22, delay: 0.18 });
+      this.playNoise({ freq: 680, q: 2.0, gain: 0.055, dur: 0.32 });
+    },
+
+    playGustWhoosh() {
+      this.playNoise({ freq: 520, q: 0.85, gain: 0.11, dur: 0.95 });
+      this.playNoise({ freq: 1120, q: 1.5, gain: 0.055, dur: 0.85, delay: 0.08 });
+    },
+
+    playTokenSave() {
+      this.playTone({ freq: 587.33, type: 'triangle', gain: 0.11, dur: 0.16 });
+      this.playTone({ freq: 880, type: 'sine', gain: 0.09, dur: 0.22, delay: 0.05 });
+    },
+
+    playTokenLost() {
+      this.playTone({ freq: 340, endFreq: 140, type: 'triangle', gain: 0.1, dur: 0.26 });
+      this.playNoise({ freq: 420, q: 1.8, gain: 0.06, dur: 0.18 });
+    },
   };
 
   // ---------- Game State ----------
@@ -330,6 +351,14 @@
     windStreaks: [],
     motes: [],
     ambientTokens: [],
+    dockTokens: [], // interactive lightweight tokens on floating docks affected by wind gusts
+    gust: {
+      phase: 'calm', // 'calm' | 'warning' | 'active'
+      timer: 6.5,
+      duration: 6.5,
+      dir: 1, // 1 = eastward (right), -1 = westward (left)
+      strength: 0, // smoothed 0..1 visual intensity
+    },
     whales: [],
     woodGrain: [],
   };
@@ -446,6 +475,17 @@
       { side: 'right', ox: 150, oy: 112, phase: 0.9, kind: 'coin', glyph: '1' },
       { side: 'right', ox: 205, oy: 256, phase: 2.5, kind: 'diamond', glyph: '✦' },
       { side: 'right', ox: 132, oy: 356, phase: 4.1, kind: 'coin', glyph: 'V' },
+    ];
+
+    // Interactive lightweight tokens resting on the floating cloud docks
+    // (guarded rails block them; unguarded ledges let wind gusts push them off!)
+    state.dockTokens = [
+      { id: 1, dock: 'leftMain', xLocal: 78, homeX: 78, minX: 16, maxX: 156, guardL: true, guardR: false, vx: 0, kind: 'diamond', glyph: '✦', phase: 0.2, tethered: 0, falling: false, fallVy: 0, fallY: 0, fallAlpha: 1, respawn: 0 },
+      { id: 2, dock: 'leftMain', xLocal: 112, homeX: 112, minX: 16, maxX: 156, guardL: true, guardR: false, vx: 0, kind: 'coin', glyph: '5', phase: 1.5, tethered: 0, falling: false, fallVy: 0, fallY: 0, fallAlpha: 1, respawn: 0 },
+      { id: 3, dock: 'rightMain', xLocal: 34, homeX: 34, minX: -22, maxX: 128, guardL: false, guardR: true, vx: 0, kind: 'coin', glyph: '1', phase: 0.9, tethered: 0, falling: false, fallVy: 0, fallY: 0, fallAlpha: 1, respawn: 0 },
+      { id: 4, dock: 'rightMain', xLocal: 66, homeX: 66, minX: -22, maxX: 128, guardL: false, guardR: true, vx: 0, kind: 'diamond', glyph: '◆', phase: 2.3, tethered: 0, falling: false, fallVy: 0, fallY: 0, fallAlpha: 1, respawn: 0 },
+      { id: 5, dock: 'subLeft', xLocal: 58, homeX: 58, minX: 4, maxX: 110, guardL: false, guardR: false, vx: 0, kind: 'diamond', glyph: '✦', phase: 3.1, tethered: 0, falling: false, fallVy: 0, fallY: 0, fallAlpha: 1, respawn: 0 },
+      { id: 6, dock: 'subRight', xLocal: 58, homeX: 58, minX: 16, maxX: 102, guardL: true, guardR: true, vx: 0, kind: 'coin', glyph: 'V', phase: 4.1, tethered: 0, falling: false, fallVy: 0, fallY: 0, fallAlpha: 1, respawn: 0 },
     ];
 
     // Two gliding Sky-Whales at different atmospheric depths
@@ -608,6 +648,14 @@
     state.snapTethers = [];
     state.transfers = [];
     state.colCableAmp = Array(NUM_RODS).fill(0);
+    state.gust = {
+      phase: 'calm',
+      timer: 6.5,
+      duration: 6.5,
+      dir: Math.random() < 0.5 ? 1 : -1,
+      strength: 0,
+    };
+    resetDockTokens();
     state.selectedRod = 2;
     state.selectedBead = { kind: 'earth', index: 0 };
     state.inspectCol = -1;
@@ -1263,7 +1311,93 @@
     return best;
   }
 
+  function getDockLayout(t = state.time) {
+    const bobL = Math.sin(t * 0.9) * 6;
+    const bobR = Math.sin(t * 0.8 + 1.8) * 6;
+    const bobSubL = Math.sin(t * 1.1 + 0.7) * 5;
+    const bobSubR = Math.sin(t * 1.05 + 2.9) * 5;
+    return {
+      leftMain: { x: FRAME_X - 186, y: FRAME_Y + 98 + bobL, w: 138 },
+      rightMain: { x: FRAME_X + FRAME_W + 46, y: FRAME_Y + 86 + bobR, w: 144 },
+      subLeft: { x: FRAME_X - 240, y: FRAME_Y + 268 + bobSubL, w: 114 },
+      subRight: { x: FRAME_X + FRAME_W + 102, y: FRAME_Y + 276 + bobSubR, w: 118 },
+    };
+  }
+
+  function getDockTokenWorldPos(tk, layout = getDockLayout()) {
+    const d = layout[tk.dock];
+    const bob = Math.sin(state.time * 2.3 + tk.phase) * 3.5;
+    return {
+      x: d.x + tk.xLocal,
+      y: d.y - 16 + bob + (tk.falling ? tk.fallY : 0),
+    };
+  }
+
+  function resetDockTokens() {
+    for (const tk of state.dockTokens) {
+      tk.xLocal = tk.homeX;
+      tk.vx = 0;
+      tk.tethered = 0;
+      tk.falling = false;
+      tk.fallVy = 0;
+      tk.fallY = 0;
+      tk.fallAlpha = 1;
+      tk.respawn = 0;
+    }
+  }
+
+  function rescueDockToken(tk) {
+    if (!tk || tk.falling || tk.respawn > 0) return false;
+    const layout = getDockLayout();
+    const pos = getDockTokenWorldPos(tk, layout);
+    const d = layout[tk.dock];
+    const homeWorldX = d.x + tk.homeX;
+
+    // Animated snapping winch tether pulling the token back to safety!
+    spawnSnapTether(homeWorldX, d.y - 4, pos.x, pos.y, 18, '#8effd2', 0.45);
+    twangColumnCable(tk.dock.includes('left') || tk.dock === 'subLeft' ? 0 : NUM_RODS - 1, 7);
+
+    tk.xLocal = tk.homeX;
+    tk.vx = 0;
+    tk.tethered = 5.0; // securely tethered through remainder of gust
+    state.score += 120;
+    state.tideTime = Math.min(state.tideMax, state.tideTime + 2.0);
+    AudioEngine.playTokenSave();
+    spawnParticles(pos.x, pos.y, 12, '#8effd2', 170, Math.PI * 2, 0, 3.0);
+    spawnRing(pos.x, pos.y, '#8effd2', 36);
+    spawnPopup(pos.x, pos.y - 18, 'SAVED +120', '#96ffda', 14);
+    updateHUD();
+    return true;
+  }
+
+  function rescueMostEndangeredToken() {
+    let best = null;
+    let bestScore = -1;
+    for (const tk of state.dockTokens) {
+      if (tk.falling || tk.respawn > 0 || tk.tethered > 0) continue;
+      const distEdge = state.gust.dir > 0 ? tk.maxX - tk.xLocal : tk.xLocal - tk.minX;
+      const isExposed = state.gust.dir > 0 ? !tk.guardR : !tk.guardL;
+      const risk = (isExposed ? 100 : 10) + (180 - Math.max(0, distEdge)) + Math.abs(tk.vx) * 2;
+      if (risk > bestScore) {
+        bestScore = risk;
+        best = tk;
+      }
+    }
+    if (best) return rescueDockToken(best);
+    return false;
+  }
+
   function getHoverTarget(sx, sy) {
+    // 0. Check lightweight dock tokens first so players can rescue them cleanly!
+    const layout = getDockLayout();
+    for (const tk of state.dockTokens) {
+      if (tk.falling || tk.respawn > 0) continue;
+      const pos = getDockTokenWorldPos(tk, layout);
+      if (Math.hypot(sx - pos.x, sy - pos.y) <= 22) {
+        return { type: 'dock_token', tokenId: tk.id, x: pos.x, y: pos.y };
+      }
+    }
+
     // 1. Check interactive Master Left/Right Winch Drums
     const leftMaster = { x: FRAME_X - 18, y: FRAME_Y - 16 };
     if (Math.hypot(sx - leftMaster.x, sy - leftMaster.y) <= 22) {
@@ -1324,6 +1458,13 @@
     AudioEngine.ensure();
 
     const hit = getHoverTarget(sx, sy);
+
+    // Rescue exposed lightweight dock token directly on click!
+    if (hit && hit.type === 'dock_token') {
+      const tk = state.dockTokens.find((t) => t.id === hit.tokenId);
+      if (tk) rescueDockToken(tk);
+      return;
+    }
 
     // Interactive Master Winch Drums (Left = hoist +1 on active col, Right = slack/clear active col)
     if (hit && hit.type === 'master_winch') {
@@ -1886,6 +2027,8 @@
     } else if (key === 'i' || key === 'tab') {
       state.inspectCol = state.inspectCol === state.selectedRod ? -1 : state.selectedRod;
       AudioEngine.playTick(state.inspectCol >= 0 ? 520 : 340);
+    } else if (key === 'g') {
+      if (!rescueMostEndangeredToken()) AudioEngine.playTick(220);
     } else if (key === 'e' || key === 'q') {
       fireHarpoon({ type: 'clear', rod: state.selectedRod });
     } else if (key === '+' || key === '=') {
@@ -1950,26 +2093,33 @@
   function update(dt) {
     state.time += dt;
 
-    // Cloud drift
+    // Cloud drift (accelerates smoothly during wind gusts!)
+    const gustPush = state.gust.strength * state.gust.dir;
     for (const c of state.clouds) {
-      c.x += c.spd * dt;
+      c.x += (c.spd + gustPush * (c.layer === 2 ? 0.14 : c.layer === 1 ? 0.08 : 0.04)) * dt;
       if (c.x > 1.24) c.x = -0.24;
+      if (c.x < -0.24) c.x = 1.24;
     }
 
     // Wind ribbons
     for (const w of state.windStreaks) {
-      w.x += w.spd * dt;
+      w.x += (w.spd + gustPush * 0.34) * dt;
       if (w.x > 1.22) {
         w.x = -0.22;
+        w.y = 0.08 + Math.random() * 0.78;
+      }
+      if (w.x < -0.22) {
+        w.x = 1.22;
         w.y = 0.08 + Math.random() * 0.78;
       }
     }
 
     // Sunlit pollen motes
     for (const m of state.motes) {
-      m.x += m.vx * dt;
+      m.x += (m.vx + gustPush * 0.18) * dt;
       m.y += m.vy * dt + Math.sin(state.time * 1.6 + m.phase) * 0.004 * dt;
       if (m.x > 1.05) m.x = -0.05;
+      if (m.x < -0.05) m.x = 1.05;
       if (m.y < -0.05) m.y = 1.05;
     }
 
@@ -1993,7 +2143,118 @@
     state.wheelAngle += dxCarriage * 0.09;
 
     // Spin overhead winch pulleys gently in wind, faster when harpoon active!
-    state.winchAngle += (state.harpoon ? (state.harpoon.phase === 'extend' ? 14 : -13) : 0.45) * dt;
+    state.winchAngle += (state.harpoon ? (state.harpoon.phase === 'extend' ? 14 : -13) : 0.45 + state.gust.strength * state.gust.dir * 3.8) * dt;
+
+    // Periodic Wind Gust cycle & lightweight dock token physics
+    const targetStrength = state.gust.phase === 'active' ? 1 : state.gust.phase === 'warning' ? 0.22 : 0;
+    state.gust.strength = lerp(state.gust.strength, targetStrength, 1 - Math.exp(-4.5 * dt));
+
+    if (state.phase === 'playing') {
+      state.gust.timer -= dt;
+      if (state.gust.timer <= 0) {
+        if (state.gust.phase === 'calm') {
+          state.gust.phase = 'warning';
+          state.gust.dir = Math.random() < 0.5 ? 1 : -1;
+          state.gust.duration = 2.8;
+          state.gust.timer = 2.8;
+          AudioEngine.playGustWarning();
+        } else if (state.gust.phase === 'warning') {
+          state.gust.phase = 'active';
+          state.gust.duration = 3.6;
+          state.gust.timer = 3.6;
+          AudioEngine.playGustWhoosh();
+          state.shakeMag = Math.max(state.shakeMag, 3.2);
+        } else {
+          state.gust.phase = 'calm';
+          const nextCalm = Math.max(5.5, 9.5 - state.wave * 0.45) + Math.random() * 2;
+          state.gust.duration = nextCalm;
+          state.gust.timer = nextCalm;
+        }
+      }
+    }
+
+    // Update lightweight floating tokens across cloud docks
+    const dockLayout = getDockLayout();
+    for (const tk of state.dockTokens) {
+      if (tk.tethered > 0) tk.tethered = Math.max(0, tk.tethered - dt);
+
+      if (tk.respawn > 0) {
+        tk.respawn -= dt;
+        if (tk.respawn <= 0) {
+          tk.xLocal = tk.homeX;
+          tk.vx = 0;
+          tk.falling = false;
+          tk.fallY = 0;
+          tk.fallVy = 0;
+          tk.fallAlpha = 1;
+        }
+        continue;
+      }
+
+      if (tk.falling) {
+        tk.fallVy += 260 * dt;
+        tk.fallY += tk.fallVy * dt;
+        tk.xLocal += tk.vx * 0.65 * dt;
+        tk.fallAlpha = Math.max(0, tk.fallAlpha - dt * 0.9);
+        if (tk.fallAlpha <= 0) {
+          tk.falling = false;
+          tk.respawn = 5.5;
+        }
+        continue;
+      }
+
+      // Wind gust force pushes exposed tokens toward unguarded ledges!
+      if (state.phase === 'playing' && state.gust.phase === 'active' && tk.tethered <= 0) {
+        const accel = (46 + Math.min(28, state.wave * 3.5)) * state.gust.dir;
+        tk.vx += accel * dt;
+        tk.vx = clamp(tk.vx, -68, 68);
+      } else if (tk.tethered > 0) {
+        tk.xLocal = lerp(tk.xLocal, tk.homeX, 1 - Math.exp(-8 * dt));
+        tk.vx = 0;
+      } else {
+        // Gentle settle back toward safe deck home during calm winds
+        tk.vx *= Math.exp(-4.5 * dt);
+        if (state.gust.phase === 'calm') {
+          tk.xLocal = lerp(tk.xLocal, tk.homeX, 1 - Math.exp(-0.9 * dt));
+        }
+      }
+
+      tk.xLocal += tk.vx * dt;
+
+      // Left edge check (guarded railing stops token; unguarded ledge drops it!)
+      if (tk.xLocal < tk.minX) {
+        if (tk.guardL) {
+          tk.xLocal = tk.minX;
+          tk.vx = Math.abs(tk.vx) * 0.15;
+        } else {
+          tk.falling = true;
+          tk.fallVy = -30;
+          const pos = getDockTokenWorldPos(tk, dockLayout);
+          state.combo = 0;
+          state.score = Math.max(0, state.score - 50);
+          AudioEngine.playTokenLost();
+          spawnPopup(pos.x, pos.y - 12, 'BLOWN OFF!', '#ff9d80', 14);
+          updateHUD();
+        }
+      }
+
+      // Right edge check (guarded railing stops token; unguarded ledge drops it!)
+      if (tk.xLocal > tk.maxX) {
+        if (tk.guardR) {
+          tk.xLocal = tk.maxX;
+          tk.vx = -Math.abs(tk.vx) * 0.15;
+        } else {
+          tk.falling = true;
+          tk.fallVy = -30;
+          const pos = getDockTokenWorldPos(tk, dockLayout);
+          state.combo = 0;
+          state.score = Math.max(0, state.score - 50);
+          AudioEngine.playTokenLost();
+          spawnPopup(pos.x, pos.y - 12, 'BLOWN OFF!', '#ff9d80', 14);
+          updateHUD();
+        }
+      }
+    }
 
     // Decay per-column plucked winch-cable vibrations
     for (let i = 0; i < NUM_RODS; i++) {
@@ -2578,25 +2839,83 @@
   function drawWindStreaks(cw, ch) {
     ctx.save();
     ctx.lineCap = 'round';
+    const gAmp = 1 + state.gust.strength * 1.9;
+    const gAlpha = 1 + state.gust.strength * 1.35;
     for (const w of state.windStreaks) {
       const x = w.x * cw;
       const y = w.y * ch;
-      const grad = ctx.createLinearGradient(x - w.len, y, x, y);
+      const len = w.len * (1 + state.gust.strength * 0.8);
+      const grad = ctx.createLinearGradient(x - len, y, x, y);
       grad.addColorStop(0, 'rgba(255, 250, 236, 0)');
-      grad.addColorStop(0.5, `rgba(255, 250, 236, ${w.alpha})`);
+      grad.addColorStop(0.5, `rgba(255, 250, 236, ${Math.min(0.68, w.alpha * gAlpha)})`);
       grad.addColorStop(1, 'rgba(255, 250, 236, 0)');
       ctx.strokeStyle = grad;
-      ctx.lineWidth = w.width;
+      ctx.lineWidth = w.width * (1 + state.gust.strength * 0.55);
       ctx.beginPath();
-      ctx.moveTo(x - w.len, y + Math.sin(state.time * 2.2 + w.phase) * w.amp);
+      ctx.moveTo(x - len, y + Math.sin(state.time * 2.2 * gAmp + w.phase) * w.amp);
       ctx.quadraticCurveTo(
-        x - w.len * 0.5,
-        y - Math.cos(state.time * 2.2 + w.phase) * w.amp,
+        x - len * 0.5,
+        y - Math.cos(state.time * 2.2 * gAmp + w.phase) * w.amp,
         x,
-        y + Math.sin(state.time * 2.2 + w.phase + 1.4) * w.amp * 0.6
+        y + Math.sin(state.time * 2.2 * gAmp + w.phase + 1.4) * w.amp * 0.6
       );
       ctx.stroke();
     }
+
+    // Animated directional wind chevrons sweeping across sky during Warning / Active Gust!
+    if (state.phase === 'playing' && (state.gust.phase === 'warning' || state.gust.phase === 'active')) {
+      const isAct = state.gust.phase === 'active';
+      const chevCol = isAct ? 'rgba(255, 198, 122, 0.5)' : 'rgba(255, 232, 148, 0.34)';
+      ctx.strokeStyle = chevCol;
+      ctx.lineWidth = isAct ? 3.2 : 2.2;
+      for (let i = 0; i < 6; i++) {
+        const flow = ((state.time * (isAct ? 0.65 : 0.28) * state.gust.dir + i / 6) % 1 + 1) % 1;
+        const cx = flow * cw;
+        const cy = ch * (0.22 + (i % 3) * 0.22);
+        const s = state.gust.dir;
+        ctx.beginPath();
+        ctx.moveTo(cx - 12 * s, cy - 12);
+        ctx.lineTo(cx + 8 * s, cy);
+        ctx.lineTo(cx - 12 * s, cy + 12);
+        ctx.stroke();
+      }
+    }
+    ctx.restore();
+  }
+
+  function drawWindWarningBanner() {
+    if (state.phase !== 'playing' || state.gust.phase === 'calm') return;
+    const isAct = state.gust.phase === 'active';
+    const { cw } = view;
+    const bx = cw * 0.5;
+    const by = view.cw < 720 ? 96 : 74;
+    const bw = 278;
+    const bh = 28;
+    const pulse = 0.72 + Math.sin(state.time * (isAct ? 14 : 9)) * 0.25;
+    const arrows = state.gust.dir > 0 ? '▸▸▸' : '◂◂◂';
+    const dirName = state.gust.dir > 0 ? 'EAST' : 'WEST';
+    const label = isAct
+      ? `WIND GUST ${dirName} ${arrows}  ${state.gust.timer.toFixed(1)}s`
+      : `⚠ GUST INCOMING ${dirName} ${arrows}  ${state.gust.timer.toFixed(1)}s`;
+
+    ctx.save();
+    roundRectPath(bx - bw * 0.5, by, bw, bh, 14);
+    ctx.fillStyle = isAct ? `rgba(136, 46, 26, ${0.88 * pulse})` : `rgba(88, 56, 22, ${0.86 * pulse})`;
+    ctx.fill();
+    ctx.strokeStyle = isAct ? '#ff9d75' : '#ffe28c';
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    // Countdown progress underline
+    const ratio = state.gust.duration > 0 ? clamp(state.gust.timer / state.gust.duration, 0, 1) : 0;
+    ctx.fillStyle = isAct ? '#ffae82' : '#ffe89c';
+    ctx.fillRect(bx - bw * 0.5 + 12, by + bh - 4, (bw - 24) * ratio, 2.2);
+
+    ctx.fillStyle = '#fff9eb';
+    ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(label, bx, by + bh * 0.5 - 1);
     ctx.restore();
   }
 
@@ -2741,16 +3060,19 @@
   }
 
   function drawHarbourFlag(x, y, len, color, phaseOffset = 0) {
-    const wave = Math.sin(state.time * 5.2 + phaseOffset) * 6;
-    const wave2 = Math.cos(state.time * 4.4 + phaseOffset) * 4;
+    const gustDir = state.gust.strength > 0.15 ? state.gust.dir : 1;
+    const waveSpd = 5.2 + state.gust.strength * 9.5;
+    const wave = Math.sin(state.time * waveSpd + phaseOffset) * (6 + state.gust.strength * 5);
+    const wave2 = Math.cos(state.time * (waveSpd - 0.8) + phaseOffset) * (4 + state.gust.strength * 4);
+    const effLen = len * (1 + state.gust.strength * 0.25) * gustDir;
     ctx.save();
     ctx.fillStyle = color;
     ctx.beginPath();
     ctx.moveTo(x, y);
-    ctx.quadraticCurveTo(x + len * 0.5, y - 4 + wave * 0.5, x + len, y + 3 + wave);
-    ctx.lineTo(x + len * 0.78, y + 9 + wave2);
-    ctx.lineTo(x + len, y + 15 + wave);
-    ctx.quadraticCurveTo(x + len * 0.5, y + 12 + wave * 0.4, x, y + 14);
+    ctx.quadraticCurveTo(x + effLen * 0.5, y - 4 + wave * 0.5, x + effLen, y + 3 + wave);
+    ctx.lineTo(x + effLen * 0.78, y + 9 + wave2);
+    ctx.lineTo(x + effLen, y + 15 + wave);
+    ctx.quadraticCurveTo(x + effLen * 0.5, y + 12 + wave * 0.4, x, y + 14);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
@@ -2759,7 +3081,7 @@
   function drawAnemometer(x, y) {
     ctx.save();
     ctx.translate(x, y);
-    ctx.rotate(state.time * 3.8);
+    ctx.rotate(state.time * (3.8 + state.gust.strength * 14));
     ctx.strokeStyle = '#d49d46';
     ctx.lineWidth = 2;
     for (let i = 0; i < 4; i++) {
@@ -2848,21 +3170,15 @@
   }
 
   function drawFloatingCloudDocks() {
-    const bobL = Math.sin(state.time * 0.9) * 6;
-    const bobR = Math.sin(state.time * 0.8 + 1.8) * 6;
-    const bobSubL = Math.sin(state.time * 1.1 + 0.7) * 5;
-    const bobSubR = Math.sin(state.time * 1.05 + 2.9) * 5;
-
-    // Coordinates positioned symmetrically around the wooden abacus frame
-    const leftDockX = FRAME_X - 186;
-    const leftDockY = FRAME_Y + 98 + bobL;
-    const rightDockX = FRAME_X + FRAME_W + 46;
-    const rightDockY = FRAME_Y + 86 + bobR;
-
-    const subLeftX = FRAME_X - 240;
-    const subLeftY = FRAME_Y + 268 + bobSubL;
-    const subRightX = FRAME_X + FRAME_W + 102;
-    const subRightY = FRAME_Y + 276 + bobSubR;
+    const layout = getDockLayout();
+    const leftDockX = layout.leftMain.x;
+    const leftDockY = layout.leftMain.y;
+    const rightDockX = layout.rightMain.x;
+    const rightDockY = layout.rightMain.y;
+    const subLeftX = layout.subLeft.x;
+    const subLeftY = layout.subLeft.y;
+    const subRightX = layout.subRight.x;
+    const subRightY = layout.subRight.y;
 
     // --- Far mooring pulley points on top corners of wooden abacus ---
     const abTopL = { x: FRAME_X - 12, y: FRAME_Y - 12 };
@@ -2946,8 +3262,8 @@
     ctx.moveTo(rightDockX + 62, rightDockY - 72);
     ctx.lineTo(rightDockX + 10, rightDockY - 94);
     ctx.stroke();
-    // Swinging suspended cargo sling beneath unguarded ledge!
-    const swing = Math.sin(state.time * 1.6) * 7;
+    // Swinging suspended cargo sling beneath unguarded ledge (swings harder in wind!)
+    const swing = Math.sin(state.time * (1.6 + state.gust.strength * 3.5)) * (7 + state.gust.strength * 14) + state.gust.strength * state.gust.dir * 16;
     ctx.strokeStyle = '#4e351e';
     ctx.lineWidth = 1.6;
     ctx.beginPath();
@@ -2973,24 +3289,49 @@
     drawGuardRail(subRightX + 10, subRightX + 108, subRightY, false);
     drawLantern(subRightX + 16, subRightY - 30, 0.68);
 
-    // --- Suspended Harbour Tokens drifting gently around docks ---
-    for (const tk of state.ambientTokens) {
-      const tx = tk.side === 'left' ? FRAME_X + tk.ox : FRAME_X + FRAME_W + tk.ox;
-      const ty = tk.oy + Math.sin(state.time * 2.1 + tk.phase) * 9;
+    // --- Interactive Lightweight Dock Tokens (pushed by wind gusts toward unguarded ledges!) ---
+    for (const tk of state.dockTokens) {
+      if (tk.respawn > 0) continue;
+      const d = layout[tk.dock];
+      const pos = getDockTokenWorldPos(tk, layout);
+      const isExposed = state.gust.dir > 0 ? !tk.guardR : !tk.guardL;
+      const distEdge = state.gust.dir > 0 ? tk.maxX - tk.xLocal : tk.xLocal - tk.minX;
+      const danger = !tk.falling && tk.tethered <= 0 && isExposed && (state.gust.phase === 'warning' || state.gust.phase === 'active')
+        ? clamp(1 - distEdge / 85, 0.2, 1)
+        : 0;
+      const isHovered = state.hoverTarget && state.hoverTarget.type === 'dock_token' && state.hoverTarget.tokenId === tk.id;
+      const jitter = (state.gust.phase === 'warning' && isExposed && tk.tethered <= 0) ? Math.sin(state.time * 36 + tk.id) * 2.2 : 0;
+
+      // Brass tether cord when token has been rescued & anchored!
+      if (tk.tethered > 0) {
+        drawBraidedTether(d.x + tk.homeX, d.y + 2, pos.x, pos.y, 1.5, state.time * 16, 0.9, '#8effd2', 1.8);
+      }
+
       ctx.save();
-      ctx.translate(tx, ty);
-      const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 22);
-      aura.addColorStop(0, 'rgba(255, 232, 148, 0.58)');
+      ctx.globalAlpha = tk.falling ? tk.fallAlpha : 1;
+      ctx.translate(pos.x + jitter, pos.y);
+
+      const aura = ctx.createRadialGradient(0, 0, 2, 0, 0, 24);
+      aura.addColorStop(0, tk.tethered > 0 ? 'rgba(130, 255, 210, 0.72)' : danger > 0.4 ? 'rgba(255, 118, 86, 0.85)' : 'rgba(255, 232, 148, 0.62)');
       aura.addColorStop(1, 'rgba(255, 232, 148, 0)');
       ctx.fillStyle = aura;
       ctx.beginPath();
-      ctx.arc(0, 0, 22, 0, Math.PI * 2);
+      ctx.arc(0, 0, 24, 0, Math.PI * 2);
       ctx.fill();
 
+      // Hover or danger warning ring
+      if (isHovered || danger > 0.35) {
+        ctx.beginPath();
+        ctx.arc(0, 0, 17 + (danger > 0.35 ? Math.sin(state.time * 16) * 2.5 : 0), 0, Math.PI * 2);
+        ctx.strokeStyle = isHovered ? '#fff6cc' : '#ff8c69';
+        ctx.lineWidth = isHovered ? 2.2 : 1.9;
+        ctx.stroke();
+      }
+
       if (tk.kind === 'diamond') {
-        ctx.rotate(Math.sin(state.time * 1.4 + tk.phase) * 0.16);
-        ctx.fillStyle = '#fae1a2';
-        ctx.strokeStyle = '#99641e';
+        ctx.rotate(tk.falling ? state.time * 8 : Math.sin(state.time * 1.4 + tk.phase) * 0.16);
+        ctx.fillStyle = danger > 0.45 ? '#ffc1a8' : '#fae1a2';
+        ctx.strokeStyle = danger > 0.45 ? '#9e2c18' : '#99641e';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.moveTo(0, -13);
@@ -3001,8 +3342,8 @@
         ctx.fill();
         ctx.stroke();
       } else {
-        ctx.fillStyle = '#f5d27e';
-        ctx.strokeStyle = '#8b5719';
+        ctx.fillStyle = danger > 0.45 ? '#ffbba3' : '#f5d27e';
+        ctx.strokeStyle = danger > 0.45 ? '#9e2c18' : '#8b5719';
         ctx.lineWidth = 1.6;
         ctx.beginPath();
         ctx.arc(0, 0, 11.5, 0, Math.PI * 2);
@@ -3014,6 +3355,16 @@
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(tk.glyph, 0, 0.5);
+
+      if (isHovered && tk.tethered <= 0) {
+        ctx.fillStyle = '#fff5cf';
+        ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText('SAVE', 0, -21);
+      } else if (danger > 0.6) {
+        ctx.fillStyle = '#ffb096';
+        ctx.font = '900 9px "Segoe UI", system-ui, sans-serif';
+        ctx.fillText('EDGE!', 0, -21);
+      }
       ctx.restore();
     }
   }
@@ -4138,6 +4489,9 @@
 
     // Foreground soft translucent cloud wisps sweeping lower edge
     drawCloudLayer(2, view.cw, view.ch);
+
+    // Compact live Wind Gust warning banner rendered cleanly in upper sky
+    drawWindWarningBanner();
 
     if (state.flashAlpha > 0) {
       ctx.fillStyle = state.flashColor;
