@@ -253,6 +253,25 @@
       this.playTone({ freq: 220, type: 'sine', gain: 0.14, dur: 0.55 });
       this.playTone({ freq: 440, type: 'triangle', gain: 0.05, dur: 0.38 });
     },
+
+    playWinchRatchet(up = true) {
+      const f = up ? 520 : 380;
+      this.playTone({ freq: f, endFreq: f * 0.65, type: 'square', gain: 0.032, dur: 0.035 });
+      this.playTone({ freq: f * 1.18, endFreq: f * 0.8, type: 'triangle', gain: 0.06, dur: 0.045, delay: 0.045 });
+      this.playNoise({ freq: up ? 1900 : 1200, q: 3.5, gain: 0.045, dur: 0.035 });
+    },
+
+    playCableSnap() {
+      // Realistic metallic winch cable twang + sharp snap transient
+      this.playNoise({ freq: 2600, q: 2.0, gain: 0.14, dur: 0.055 });
+      this.playTone({ freq: 420, endFreq: 112, type: 'sawtooth', gain: 0.12, dur: 0.22 });
+      this.playTone({ freq: 680, endFreq: 210, type: 'triangle', gain: 0.09, dur: 0.28, delay: 0.01 });
+    },
+
+    playTransfer() {
+      this.playTone({ freq: 440, endFreq: 660, type: 'triangle', gain: 0.1, dur: 0.11 });
+      this.playTone({ freq: 660, endFreq: 880, type: 'sine', gain: 0.08, dur: 0.16, delay: 0.05 });
+    },
   };
 
   // ---------- Game State ----------
@@ -289,8 +308,12 @@
     winchAngle: 0,
     pointerStage: { x: ROD_XS[2], y: RAIL_Y, inside: false },
     hoverTarget: null,
-    drag: null, // { rod, kind: 'heaven'|'earth', index, startX, startY, currY, moved }
+    drag: null, // { rod, kind: 'heaven'|'earth', index, startX, startY, currX, currY, moved, targetRod, overStretch }
     colPulleyAngles: Array(NUM_RODS).fill(0),
+    colCableAmp: Array(NUM_RODS).fill(0),
+    colCablePhase: Array(NUM_RODS).fill(0),
+    snapTethers: [], // elastic snapping/recoiling tether animations
+    transfers: [],   // visual cross-column value-preserving bead transfer arcs
     rods: [],
     harpoon: null,
     crabs: [],
@@ -576,6 +599,9 @@
     state.particles = [];
     state.popups = [];
     state.rings = [];
+    state.snapTethers = [];
+    state.transfers = [];
+    state.colCableAmp = Array(NUM_RODS).fill(0);
     state.selectedRod = 2;
     state.carriageX = ROD_XS[2];
     state.prevCarriageX = ROD_XS[2];
@@ -751,6 +777,74 @@
     });
   }
 
+  function twangColumnCable(rodIdx, amp = 8) {
+    if (rodIdx < 0 || rodIdx >= NUM_RODS) return;
+    state.colCableAmp[rodIdx] = Math.max(state.colCableAmp[rodIdx] || 0, amp);
+    state.colCablePhase[rodIdx] = 0;
+  }
+
+  function spawnSnapTether(x1, y1, x2, y2, amp = 24, color = '#ffe694', dur = 0.46) {
+    state.snapTethers.push({
+      x1,
+      y1,
+      x2,
+      y2,
+      amp,
+      color,
+      life: dur,
+      maxLife: dur,
+      freq: 38 + Math.random() * 14,
+      phase: Math.random() * Math.PI,
+    });
+  }
+
+  function drawBraidedTether(x1, y1, x2, y2, waveAmp = 0, wavePhase = 0, tension = 1, color = '#e8cf9a', width = 2.8) {
+    const segs = 14;
+    const dx = x2 - x1;
+    const dy = y2 - y1;
+    const len = Math.max(1, Math.hypot(dx, dy));
+    // Unit normal for transverse standing-wave displacement
+    const nx = -dy / len;
+    const ny = dx / len;
+    // Slight realistic catenary sag when slack (tension < 1)
+    const sag = Math.max(0, (1 - tension) * 28);
+
+    const pts = [];
+    for (let i = 0; i <= segs; i++) {
+      const u = i / segs;
+      const env = Math.sin(u * Math.PI);
+      const disp = env * (waveAmp * Math.sin(u * Math.PI * 2 + wavePhase));
+      pts.push({
+        x: x1 + dx * u + nx * disp,
+        y: y1 + dy * u + ny * disp + env * sag,
+      });
+    }
+
+    ctx.save();
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+
+    // Dark core shadow for weighted depth
+    ctx.strokeStyle = 'rgba(34, 22, 10, 0.72)';
+    ctx.lineWidth = width + 1.8;
+    ctx.beginPath();
+    pts.forEach((p, idx) => (idx === 0 ? ctx.moveTo(p.x, p.y) : ctx.lineTo(p.x, p.y)));
+    ctx.stroke();
+
+    // Primary braided cord
+    ctx.strokeStyle = color;
+    ctx.lineWidth = width;
+    ctx.stroke();
+
+    // Sunlit twisted strand flecks
+    ctx.strokeStyle = 'rgba(255, 250, 226, 0.6)';
+    ctx.lineWidth = Math.max(1, width * 0.36);
+    ctx.setLineDash([5, 6]);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+  }
+
   // ---------- Harpoon & Bead Actions ----------
   function flushPendingHarpoon() {
     if (!state.harpoon) return;
@@ -805,6 +899,7 @@
 
     state.carriageRecoil = 11;
     state.colPulleyAngles[action.rod] = (state.colPulleyAngles[action.rod] || 0) + 1.2;
+    twangColumnCable(action.rod, 6.5);
     AudioEngine.playLaunch(overdrive);
     spawnParticles(targetX, RAIL_Y - 22, 6, overdrive ? '#ffd978' : '#ffe6b0', 115, 1.3, -Math.PI / 2, 2.5);
   }
@@ -875,11 +970,13 @@
       changed = true;
       if (rod.heavenActive) {
         AudioEngine.playHeavenSlam();
+        twangColumnCable(rod.index, 11);
         state.shakeMag = Math.max(state.shakeMag, 4.5);
         state.hitstop = 0.025;
         spawnParticles(rod.x, BEAM_Y, 14, '#f7b25a', 190, Math.PI, -Math.PI / 2, 3.6);
       } else {
         AudioEngine.playReelBack();
+        twangColumnCable(rod.index, 7);
         spawnParticles(rod.x, effectY, 8, '#f0c682', 120, Math.PI * 2, 0, 2.8);
       }
     } else if (hp.type === 'earth_set') {
@@ -896,6 +993,7 @@
             rod.earthSquash[i] = 0.24;
           }
           AudioEngine.playEarthClack(diff);
+          twangColumnCable(rod.index, 6 + diff * 1.5);
           spawnParticles(rod.x, BEAM_BOTTOM + 4, 8 + diff * 3, '#72e3d4', 150, Math.PI, Math.PI / 2, 3.2);
         } else {
           for (let i = targetCount; i < prev; i++) {
@@ -914,6 +1012,7 @@
         effectY = earthRestY(idx, true);
         changed = true;
         AudioEngine.playEarthClack(1);
+        twangColumnCable(rod.index, 7);
         spawnParticles(rod.x, BEAM_BOTTOM + 4, 9, '#72e3d4', 150, Math.PI, Math.PI / 2, 3.2);
       } else {
         AudioEngine.playTick(180);
@@ -949,6 +1048,8 @@
         rod.earthActive = 0;
         changed = true;
         AudioEngine.playReelBack();
+        twangColumnCable(rod.index, 9);
+        spawnSnapTether(rod.x, FRAME_Y - 1, rod.x, BEAM_Y + BEAM_H * 0.5, 16, '#f5d896', 0.36);
         spawnParticles(rod.x, BEAM_Y + BEAM_H * 0.5, 10, '#f5d896', 140, Math.PI * 2, 0, 2.6);
       }
     }
@@ -1111,6 +1212,24 @@
   }
 
   function getHoverTarget(sx, sy) {
+    // 1. Check interactive Master Left/Right Winch Drums
+    const leftMaster = { x: FRAME_X - 18, y: FRAME_Y - 16 };
+    if (Math.hypot(sx - leftMaster.x, sy - leftMaster.y) <= 22) {
+      return { type: 'master_winch', side: 'left', rod: state.selectedRod };
+    }
+    const rightMaster = { x: FRAME_X + FRAME_W + 18, y: FRAME_Y - 16 };
+    if (Math.hypot(sx - rightMaster.x, sy - rightMaster.y) <= 22) {
+      return { type: 'master_winch', side: 'right', rod: state.selectedRod };
+    }
+
+    // 2. Check interactive per-column Top Winch Pulley Drums
+    for (let i = 0; i < NUM_RODS; i++) {
+      if (Math.hypot(sx - ROD_XS[i], sy - (FRAME_Y - 1)) <= 16) {
+        return { type: 'col_pulley', rod: i };
+      }
+    }
+
+    // 3. Collectibles & hazards
     for (const p of state.pearls) {
       if (Math.hypot(sx - p.x, sy - p.y) <= p.r + 18) {
         return { type: 'pearl', entityId: p.id, x: p.x, y: p.y, rod: findNearestRod(p.x) };
@@ -1144,6 +1263,31 @@
     if (state.phase !== 'playing') return;
     AudioEngine.ensure();
 
+    const hit = getHoverTarget(sx, sy);
+
+    // Interactive Master Winch Drums (Left = hoist +1 on active col, Right = slack/clear active col)
+    if (hit && hit.type === 'master_winch') {
+      state.winchAngle += hit.side === 'left' ? 1.8 : -1.8;
+      if (hit.side === 'left') {
+        AudioEngine.playWinchRatchet(true);
+        stepRodValue(state.selectedRod, 1);
+      } else {
+        AudioEngine.playWinchRatchet(false);
+        fireHarpoon({ type: 'clear', rod: state.selectedRod });
+      }
+      return;
+    }
+
+    // Interactive Per-Column Top Winch Pulleys (Click = hoist +1, Right-Click = unwind -1)
+    if (hit && hit.type === 'col_pulley') {
+      state.selectedRod = hit.rod;
+      state.colPulleyAngles[hit.rod] += isRightClick ? -1.8 : 1.8;
+      twangColumnCable(hit.rod, 8.5);
+      AudioEngine.playWinchRatchet(!isRightClick);
+      stepRodValue(hit.rod, isRightClick ? -1 : 1);
+      return;
+    }
+
     const rodIdx = findNearestRod(sx);
     state.selectedRod = rodIdx;
 
@@ -1152,7 +1296,6 @@
       return;
     }
 
-    const hit = getHoverTarget(sx, sy);
     if (!hit) {
       fireHarpoon({ type: 'earth_up', rod: rodIdx });
       return;
@@ -1215,18 +1358,96 @@
     updateHUD();
   }
 
-  function applyDragSlide(sy) {
+  function triggerCableSnapFeedback(rodIdx, x, y) {
+    AudioEngine.playCableSnap();
+    twangColumnCable(rodIdx, 13.5);
+    state.shakeMag = Math.max(state.shakeMag, 5.5);
+    spawnSnapTether(state.carriageX, RAIL_Y - 22, x, y, 28, '#ffae7d', 0.5);
+    spawnSnapTether(x, FRAME_Y - 1, x, y, 16, '#ffe694', 0.42);
+    spawnParticles(x, y, 12, '#ffd080', 190, Math.PI * 2, 0, 3.0);
+    spawnRing(x, y, '#ffae7d', 44);
+    spawnPopup(x, y - 22, 'SNAP!', '#ffba8a', 15);
+  }
+
+  function canTransferBead(srcIdx, dstIdx, kind) {
+    if (srcIdx === dstIdx) return false;
+    const src = state.rods[srcIdx];
+    const dst = state.rods[dstIdx];
+    if (!src || !dst || src.locked || dst.locked) return false;
+    if (kind === 'heaven') {
+      return src.heavenActive && !dst.heavenActive;
+    }
+    return src.earthActive > 0 && dst.earthActive < EARTH_COUNT;
+  }
+
+  function performValueTransfer(srcIdx, dstIdx, kind) {
+    const src = state.rods[srcIdx];
+    const dst = state.rods[dstIdx];
+    if (!canTransferBead(srcIdx, dstIdx, kind)) return false;
+
+    const valMoved = kind === 'heaven' ? 5 : 1;
+    let fromY, toY;
+    if (kind === 'heaven') {
+      src.heavenActive = false;
+      src.heavenVel = -340;
+      dst.heavenActive = true;
+      dst.heavenVel = 420;
+      dst.heavenSquash = 0.28;
+      fromY = heavenRestY(true);
+      toY = heavenRestY(true);
+    } else {
+      src.earthActive--;
+      dst.earthActive++;
+      fromY = earthRestY(Math.max(0, src.earthActive), true);
+      toY = earthRestY(Math.max(0, dst.earthActive - 1), true);
+      dst.earthVel[dst.earthActive - 1] = -390;
+      dst.earthSquash[dst.earthActive - 1] = 0.26;
+    }
+
+    // Visual arc transferring the exact value-labeled bead across cables!
+    state.transfers.push({
+      kind,
+      x1: src.x,
+      y1: fromY,
+      x2: dst.x,
+      y2: toY,
+      life: 0.28,
+      maxLife: 0.28,
+    });
+
+    spawnSnapTether(src.x, FRAME_Y - 1, dst.x, FRAME_Y - 1, 15, '#ffe588', 0.42);
+    twangColumnCable(srcIdx, 9.5);
+    twangColumnCable(dstIdx, 11.5);
+    state.colPulleyAngles[srcIdx] -= 1.5;
+    state.colPulleyAngles[dstIdx] += 1.5;
+    AudioEngine.playTransfer();
+
+    const dir = dstIdx > srcIdx ? '→' : '←';
+    spawnPopup((src.x + dst.x) * 0.5, fromY - 22, `MOVE ${valMoved} ${dir}`, '#ffe994', 15);
+
+    checkRodMatch(src);
+    checkRodMatch(dst);
+    updateHUD();
+    return true;
+  }
+
+  function applyDragSlide(sx, sy) {
     const d = state.drag;
     if (!d) return;
     const rod = state.rods[d.rod];
     if (!rod || rod.locked) return;
 
     const prevY = d.currY;
+    d.currX = sx;
     d.currY = sy;
-    if (Math.hypot(state.pointerStage.x - d.startX, sy - d.startY) > 7) {
+    if (Math.hypot(sx - d.startX, sy - d.startY) > 7) {
       d.moved = true;
     }
     if (!d.moved) return;
+
+    // Detect cross-column horizontal reposition (preserving bead's exact value!)
+    const hoverRod = findNearestRod(sx);
+    d.targetRod = Math.abs(sx - ROD_XS[hoverRod]) <= ROD_SPACING * 0.52 ? hoverRod : d.rod;
 
     // Spin the column's dedicated winch pulley proportionally to cable drag
     const dy = sy - prevY;
@@ -1236,30 +1457,73 @@
     if (d.kind === 'heaven') {
       const minY = heavenRestY(false);
       const maxY = heavenRestY(true);
-      const clampedY = clamp(sy, minY, maxY);
+      // Elastic resistance when over-stretching past cable stops
+      let clampedY = sy;
+      let over = 0;
+      if (sy < minY) {
+        over = minY - sy;
+        clampedY = minY - Math.min(28, over * 0.38);
+      } else if (sy > maxY) {
+        over = sy - maxY;
+        clampedY = maxY + Math.min(28, over * 0.38);
+      }
+      d.overStretch = over;
       rod.heavenY = clampedY;
       rod.heavenVel = 0;
 
-      const midY = (minY + maxY) * 0.5;
-      const shouldBeActive = clampedY >= midY;
-      if (shouldBeActive !== rod.heavenActive) {
-        rod.heavenActive = shouldBeActive;
-        rod.heavenSquash = 0.24;
-        if (shouldBeActive) {
-          AudioEngine.playHeavenSlam();
-          spawnParticles(rod.x, BEAM_Y, 10, '#f7b25a', 150, Math.PI, -Math.PI / 2, 3.0);
-        } else {
-          AudioEngine.playReelBack();
-        }
+      // Tension snap when pulled sharply past anchor stop!
+      if (over > 62) {
+        const snapY = clampedY;
+        state.drag = null;
+        canvas.style.cursor = 'crosshair';
+        triggerCableSnapFeedback(rod.index, rod.x, snapY);
+        checkRodMatch(rod);
         updateHUD();
+        return;
+      }
+
+      if (d.targetRod === d.rod) {
+        const midY = (minY + maxY) * 0.5;
+        const shouldBeActive = clampedY >= midY;
+        if (shouldBeActive !== rod.heavenActive) {
+          rod.heavenActive = shouldBeActive;
+          rod.heavenSquash = 0.24;
+          twangColumnCable(rod.index, shouldBeActive ? 8 : 5.5);
+          if (shouldBeActive) {
+            AudioEngine.playHeavenSlam();
+            spawnParticles(rod.x, BEAM_Y, 10, '#f7b25a', 150, Math.PI, -Math.PI / 2, 3.0);
+          } else {
+            AudioEngine.playReelBack();
+          }
+          updateHUD();
+        }
       }
     } else if (d.kind === 'earth') {
       const idx = d.index;
       const topLimit = earthRestY(idx, true);
       const botLimit = earthRestY(idx, false);
-      const clampedY = clamp(sy, topLimit, botLimit);
+      let clampedY = sy;
+      let over = 0;
+      if (sy < topLimit) {
+        over = topLimit - sy;
+        clampedY = topLimit - Math.min(26, over * 0.38);
+      } else if (sy > botLimit) {
+        over = sy - botLimit;
+        clampedY = botLimit + Math.min(26, over * 0.38);
+      }
+      d.overStretch = over;
       rod.earthY[idx] = clampedY;
       rod.earthVel[idx] = 0;
+
+      if (over > 62) {
+        const snapY = clampedY;
+        state.drag = null;
+        canvas.style.cursor = 'crosshair';
+        triggerCableSnapFeedback(rod.index, rod.x, snapY);
+        checkRodMatch(rod);
+        updateHUD();
+        return;
+      }
 
       // Visually push/pull neighboring beads stacked along the same cable
       for (let i = 0; i < idx; i++) {
@@ -1277,26 +1541,28 @@
         }
       }
 
-      // Immediate live sum update as bead crosses cable midpoint
-      const midY = (topLimit + botLimit) * 0.5;
-      let newCount = rod.earthActive;
-      if (clampedY <= midY && idx >= rod.earthActive) {
-        newCount = idx + 1;
-      } else if (clampedY > midY && idx < rod.earthActive) {
-        newCount = idx;
-      }
-
-      if (newCount !== rod.earthActive) {
-        const diff = newCount - rod.earthActive;
-        rod.earthActive = newCount;
-        rod.earthSquash[idx] = 0.2;
-        if (diff > 0) {
-          AudioEngine.playEarthClack(diff);
-          spawnParticles(rod.x, BEAM_BOTTOM + 4, 6 + diff * 2, '#72e3d4', 130, Math.PI, Math.PI / 2, 2.8);
-        } else {
-          AudioEngine.playReelBack();
+      if (d.targetRod === d.rod) {
+        const midY = (topLimit + botLimit) * 0.5;
+        let newCount = rod.earthActive;
+        if (clampedY <= midY && idx >= rod.earthActive) {
+          newCount = idx + 1;
+        } else if (clampedY > midY && idx < rod.earthActive) {
+          newCount = idx;
         }
-        updateHUD();
+
+        if (newCount !== rod.earthActive) {
+          const diff = newCount - rod.earthActive;
+          rod.earthActive = newCount;
+          rod.earthSquash[idx] = 0.2;
+          twangColumnCable(rod.index, 6.5);
+          if (diff > 0) {
+            AudioEngine.playEarthClack(diff);
+            spawnParticles(rod.x, BEAM_BOTTOM + 4, 6 + diff * 2, '#72e3d4', 130, Math.PI, Math.PI / 2, 2.8);
+          } else {
+            AudioEngine.playReelBack();
+          }
+          updateHUD();
+        }
       }
     }
   }
@@ -1320,6 +1586,28 @@
       return;
     }
 
+    // Attempt value-preserving cross-column transfer if released over another rod!
+    if (d.targetRod !== d.rod) {
+      if (performValueTransfer(d.rod, d.targetRod, d.kind)) {
+        return;
+      }
+      // Rejected transfer → realistic snapping recoil back onto original cable!
+      const ry = d.kind === 'heaven' ? rod.heavenY : rod.earthY[d.index];
+      AudioEngine.playCableSnap();
+      twangColumnCable(d.rod, 11);
+      spawnSnapTether(ROD_XS[d.targetRod], ry, rod.x, ry, 22, '#ffae7d', 0.42);
+      spawnPopup((rod.x + ROD_XS[d.targetRod]) * 0.5, ry - 18, 'NO SLOT!', '#ffb394', 13);
+      return;
+    }
+
+    // Slight elastic twang if released under tension
+    if (d.overStretch > 14) {
+      const ry = d.kind === 'heaven' ? rod.heavenY : rod.earthY[d.index];
+      twangColumnCable(d.rod, Math.min(12, d.overStretch * 0.25));
+      spawnSnapTether(state.carriageX, RAIL_Y - 22, rod.x, ry, 14, '#ffe599', 0.34);
+      AudioEngine.playCableSnap();
+    }
+
     checkRodMatch(rod);
     updateHUD();
   }
@@ -1329,12 +1617,19 @@
     state.pointerStage = { x: pt.x, y: pt.y, inside: true };
 
     if (state.drag) {
-      applyDragSlide(pt.y);
+      applyDragSlide(pt.x, pt.y);
       return;
     }
 
     if (state.phase === 'playing') {
       state.hoverTarget = getHoverTarget(pt.x, pt.y);
+      if (state.hoverTarget && (state.hoverTarget.type === 'col_pulley' || state.hoverTarget.type === 'master_winch')) {
+        canvas.style.cursor = 'pointer';
+      } else if (state.hoverTarget && (state.hoverTarget.type === 'heaven' || state.hoverTarget.type === 'earth_bead')) {
+        canvas.style.cursor = 'grab';
+      } else {
+        canvas.style.cursor = 'crosshair';
+      }
       const nearest = findNearestRod(pt.x);
       if (Math.abs(pt.x - ROD_XS[nearest]) <= ROD_SPACING * 0.56) {
         if (state.selectedRod !== nearest) {
@@ -1370,8 +1665,11 @@
           index: hit.index ?? 0,
           startX: pt.x,
           startY: pt.y,
+          currX: pt.x,
           currY: pt.y,
           moved: false,
+          targetRod: hit.rod,
+          overStretch: 0,
         };
         canvas.style.cursor = 'grabbing';
         return;
@@ -1556,6 +1854,31 @@
 
     // Spin overhead winch pulleys gently in wind, faster when harpoon active!
     state.winchAngle += (state.harpoon ? (state.harpoon.phase === 'extend' ? 14 : -13) : 0.45) * dt;
+
+    // Decay per-column plucked winch-cable vibrations
+    for (let i = 0; i < NUM_RODS; i++) {
+      if (state.colCableAmp[i] > 0.05) {
+        state.colCableAmp[i] *= Math.exp(-8.5 * dt);
+        state.colCablePhase[i] += 54 * dt;
+      } else {
+        state.colCableAmp[i] = 0;
+      }
+    }
+
+    // Update elastic snapping tether recoil animations
+    for (let i = state.snapTethers.length - 1; i >= 0; i--) {
+      const st = state.snapTethers[i];
+      st.life -= dt;
+      st.phase += st.freq * dt;
+      if (st.life <= 0) state.snapTethers.splice(i, 1);
+    }
+
+    // Update cross-column bead transfer arcs
+    for (let i = state.transfers.length - 1; i >= 0; i--) {
+      const tr = state.transfers[i];
+      tr.life -= dt;
+      if (tr.life <= 0) state.transfers.splice(i, 1);
+    }
 
     // Bead springs
     for (const rod of state.rods) {
@@ -2704,30 +3027,49 @@
       ctx.fillRect(gx - 48, FRAME_Y + 2, 96, FRAME_H - 4);
     }
 
-    // Dual spinning corner winch pulley wheels!
-    drawPulleyWheel(FRAME_X - 18, FRAME_Y - 16, 15, state.winchAngle);
-    drawPulleyWheel(FRAME_X + FRAME_W + 18, FRAME_Y - 16, 15, -state.winchAngle);
+    // Dual spinning corner Master Winch Pulley Drums (interactive!)
+    const hovLeftW = state.hoverTarget && state.hoverTarget.type === 'master_winch' && state.hoverTarget.side === 'left';
+    const hovRightW = state.hoverTarget && state.hoverTarget.type === 'master_winch' && state.hoverTarget.side === 'right';
+    drawPulleyWheel(FRAME_X - 18, FRAME_Y - 16, hovLeftW ? 17.5 : 15, state.winchAngle);
+    drawPulleyWheel(FRAME_X + FRAME_W + 18, FRAME_Y - 16, hovRightW ? 17.5 : 15, -state.winchAngle);
 
-    // Numerical Columns: vertical wooden/brass rods + tension winch wires + footer numerals
+    if (hovLeftW || hovRightW) {
+      ctx.save();
+      ctx.fillStyle = '#fff3ca';
+      ctx.font = '800 10px "Segoe UI", system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText(hovLeftW ? 'HOIST +1' : 'CLEAR 0', hovLeftW ? FRAME_X - 18 : FRAME_X + FRAME_W + 18, FRAME_Y - 40);
+      ctx.restore();
+    }
+
+    // Numerical Columns: designated brass stops, vibrating winch cables & interactive pulleys
     for (let i = 0; i < NUM_RODS; i++) {
       const rx = ROD_XS[i];
       const rod = state.rods[i];
       const isActive = i === state.selectedRod && state.phase === 'playing';
-
-      // Designated vertical winch-tether cables flanking each column rod
       const isDraggedCol = state.drag && state.drag.rod === i;
+      const isTransferTarget = state.drag && state.drag.moved && state.drag.targetRod === i && i !== state.drag.rod;
+      const vibAmp = state.colCableAmp[i] || 0;
+      const vibWave = vibAmp * Math.sin(state.colCablePhase[i] || 0);
+
+      // Vibrating flanking vertical winch-tether cables (reacts physically to impacts & drags!)
+      ctx.save();
       ctx.strokeStyle = isDraggedCol
-        ? 'rgba(255, 228, 128, 0.72)'
+        ? (state.drag.overStretch > 20 ? 'rgba(255, 138, 102, 0.92)' : 'rgba(255, 228, 128, 0.82)')
+        : isTransferTarget
+        ? 'rgba(130, 255, 210, 0.8)'
         : isActive
-        ? 'rgba(246, 214, 152, 0.34)'
-        : 'rgba(235, 204, 146, 0.18)';
-      ctx.lineWidth = isDraggedCol ? 2.1 : 1.1;
-      ctx.beginPath();
-      ctx.moveTo(rx - 14, FRAME_Y + 2);
-      ctx.lineTo(rx - 14, FRAME_Y + FRAME_H - 2);
-      ctx.moveTo(rx + 14, FRAME_Y + 2);
-      ctx.lineTo(rx + 14, FRAME_Y + FRAME_H - 2);
-      ctx.stroke();
+        ? 'rgba(246, 214, 152, 0.42)'
+        : 'rgba(235, 204, 146, 0.22)';
+      ctx.lineWidth = isDraggedCol || isTransferTarget ? 2.2 : 1.25;
+      const midCableY = FRAME_Y + FRAME_H * 0.5;
+      for (const offset of [-14, 14]) {
+        ctx.beginPath();
+        ctx.moveTo(rx + offset, FRAME_Y + 2);
+        ctx.quadraticCurveTo(rx + offset + vibWave, midCableY, rx + offset, FRAME_Y + FRAME_H - 2);
+        ctx.stroke();
+      }
+      ctx.restore();
 
       // Main carved hardwood/brass rod
       const rGrad = ctx.createLinearGradient(rx - 6, 0, rx + 6, 0);
@@ -2747,14 +3089,40 @@
       ctx.fillStyle = rGrad;
       ctx.fillRect(rx - 5, FRAME_Y + 1, 10, FRAME_H - 2);
 
+      // Subtle brass detent notch rings showing EVERY designated resting position!
+      ctx.strokeStyle = 'rgba(255, 236, 184, 0.28)';
+      ctx.lineWidth = 1.4;
+      for (const dy of [heavenRestY(false), heavenRestY(true)]) {
+        ctx.beginPath();
+        ctx.moveTo(rx - 10, dy);
+        ctx.lineTo(rx + 10, dy);
+        ctx.stroke();
+      }
+      for (let k = 0; k < EARTH_COUNT; k++) {
+        for (const activeFlag of [true, false]) {
+          const dy = earthRestY(k, activeFlag);
+          ctx.beginPath();
+          ctx.moveTo(rx - 8, dy);
+          ctx.lineTo(rx + 8, dy);
+          ctx.stroke();
+        }
+      }
+
       // Jam flash warning wash
       if (rod.jamFlash > 0) {
         ctx.fillStyle = `rgba(255, 92, 68, ${rod.jamFlash * 0.28})`;
         ctx.fillRect(rx - 44, FRAME_Y + 2, 88, FRAME_H - 4);
       }
 
-      // Dedicated per-column spinning pulley wheel at top frame rail
-      drawPulleyWheel(rx, FRAME_Y - 1, 8.5, state.colPulleyAngles[i] || 0);
+      // Interactive per-column spinning pulley wheel at top frame rail!
+      const hovPulley = state.hoverTarget && state.hoverTarget.type === 'col_pulley' && state.hoverTarget.rod === i;
+      if (hovPulley || isTransferTarget) {
+        ctx.beginPath();
+        ctx.arc(rx, FRAME_Y - 1, 13.5, 0, Math.PI * 2);
+        ctx.fillStyle = isTransferTarget ? 'rgba(116, 255, 206, 0.28)' : 'rgba(255, 232, 152, 0.28)';
+        ctx.fill();
+      }
+      drawPulleyWheel(rx, FRAME_Y - 1, hovPulley ? 10.5 : 8.5, state.colPulleyAngles[i] || 0);
 
       // Carved inlaid column footer odometer plaque (Roman column index + LIVE numerical sum)
       const colSum = rodValue(rod);
@@ -3183,25 +3551,42 @@
     const aimAngle = Math.atan2(aimTargetY - (cy - 24), aimTargetX - cx) + Math.PI * 0.5;
     const barrelAngle = state.harpoon ? aimAngle * 0.65 : 0;
 
-    // Live winch tether cable attached directly to any bead being dragged
+    // Live braided winch tether cable attached directly to any dragged bead (with tension color & transfer arc!)
     if (state.drag && state.drag.moved) {
       const dr = state.rods[state.drag.rod];
       if (dr) {
         const beadY = state.drag.kind === 'heaven' ? dr.heavenY : dr.earthY[state.drag.index];
+        const over = state.drag.overStretch || 0;
+        const strained = over > 16;
+        const jitter = strained ? Math.sin(state.time * 75) * Math.min(5, over * 0.1) : 0;
+        const tetherCol = strained ? '#ff9d70' : '#ffe588';
+
+        // Main braided tether from carriage winch drum up to bead
+        drawBraidedTether(cx, cy - 22, dr.x, beadY, jitter, state.time * 40, strained ? 1.0 : 0.92, tetherCol, 3.0);
+
+        // Cross-column value transfer preview arc when dragged sideways onto another column!
+        if (state.drag.targetRod !== state.drag.rod) {
+          const valid = canTransferBead(state.drag.rod, state.drag.targetRod, state.drag.kind);
+          const tx = ROD_XS[state.drag.targetRod];
+          const previewCol = valid ? '#7effcf' : '#ff8a6b';
+          drawBraidedTether(dr.x, beadY, tx, beadY, valid ? 3 : 6, state.time * 28, 0.72, previewCol, 2.6);
+
+          ctx.save();
+          ctx.fillStyle = previewCol;
+          ctx.font = '800 11px "Segoe UI", system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.fillText(valid ? `MOVE ${state.drag.kind === 'heaven' ? 5 : 1}` : 'FULL', (dr.x + tx) * 0.5, beadY - 18);
+          ctx.restore();
+        }
+
+        // Brass grappling clamp ring on dragged bead
         ctx.save();
         ctx.beginPath();
-        ctx.moveTo(cx, cy - 22);
-        ctx.quadraticCurveTo((cx + dr.x) * 0.5, (cy - 22 + beadY) * 0.5, dr.x, beadY);
-        ctx.strokeStyle = '#ffe588';
-        ctx.lineWidth = 3;
-        ctx.stroke();
-
-        ctx.beginPath();
-        ctx.arc(dr.x, beadY, 7, 0, Math.PI * 2);
-        ctx.fillStyle = 'rgba(255, 240, 180, 0.35)';
+        ctx.arc(dr.x, beadY, strained ? 9 : 7.5, 0, Math.PI * 2);
+        ctx.fillStyle = strained ? 'rgba(255, 138, 96, 0.35)' : 'rgba(255, 240, 180, 0.35)';
         ctx.fill();
-        ctx.strokeStyle = '#ffe99a';
-        ctx.lineWidth = 2;
+        ctx.strokeStyle = tetherCol;
+        ctx.lineWidth = 2.2;
         ctx.stroke();
         ctx.restore();
       }
@@ -3210,16 +3595,21 @@
     // Live braided winch cable & barbed brass harpoon head
     if (state.harpoon) {
       const hp = state.harpoon;
-      ctx.save();
-      ctx.beginPath();
-      ctx.moveTo(cx, cy - 22);
-      const midX = (cx + hp.x) * 0.5 + (hp.phase === 'retract' ? Math.sin(state.time * 45) * 9 : 0);
-      const midY = (cy - 22 + hp.y) * 0.5;
-      ctx.quadraticCurveTo(midX, midY, hp.x, hp.y);
-      ctx.strokeStyle = hp.isOverdrive ? '#ffe88a' : '#ecd4a4';
-      ctx.lineWidth = hp.isOverdrive ? 3.5 : 2.6;
-      ctx.stroke();
+      const tension = hp.phase === 'extend' ? 0.98 : 0.52;
+      const whip = hp.phase === 'retract' ? Math.sin(state.time * 48) * 11 : 1.5;
+      drawBraidedTether(
+        cx,
+        cy - 22,
+        hp.x,
+        hp.y,
+        whip,
+        state.time * 36,
+        tension,
+        hp.isOverdrive ? '#ffe88a' : '#ecd4a4',
+        hp.isOverdrive ? 3.5 : 2.8
+      );
 
+      ctx.save();
       const hAng = Math.atan2(hp.y - (cy - 22), hp.x - cx) + Math.PI * 0.5;
       ctx.translate(hp.x, hp.y);
       ctx.rotate(hAng);
@@ -3316,6 +3706,45 @@
   }
 
   function drawEffects() {
+    // Recoiling / snapping elastic tether animations
+    for (const st of state.snapTethers) {
+      const ratio = clamp(st.life / st.maxLife, 0, 1);
+      ctx.save();
+      ctx.globalAlpha = ratio;
+      drawBraidedTether(
+        st.x1,
+        st.y1,
+        st.x2,
+        st.y2,
+        st.amp * ratio,
+        st.phase,
+        0.75 + 0.25 * (1 - ratio),
+        st.color,
+        2.6
+      );
+      ctx.restore();
+    }
+
+    // Cross-column flying bead value-transfer arcs
+    for (const tr of state.transfers) {
+      const t = 1 - clamp(tr.life / tr.maxLife, 0, 1);
+      const ease = t * (2 - t);
+      const bx = lerp(tr.x1, tr.x2, ease);
+      const by = lerp(tr.y1, tr.y2, ease) - Math.sin(t * Math.PI) * 34;
+      drawBraidedTether(tr.x1, tr.y1, bx, by, 4 * (1 - t), state.time * 30, 0.85, '#ffe899', 2.2);
+      drawSorobanBead(
+        bx,
+        by,
+        tr.kind === 'heaven' ? BEAD_RX + 4 : BEAD_RX,
+        tr.kind === 'heaven' ? BEAD_RY_HEAVEN : BEAD_RY_EARTH,
+        tr.kind,
+        true,
+        true,
+        false,
+        0
+      );
+    }
+
     for (const rg of state.rings) {
       const a = Math.max(0, rg.life / rg.maxLife);
       ctx.save();
