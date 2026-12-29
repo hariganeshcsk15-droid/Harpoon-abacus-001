@@ -17,6 +17,7 @@
   const comboVal = document.getElementById('comboVal');
   const modeTag = document.getElementById('modeTag');
   const waveLabel = document.getElementById('waveLabel');
+  const totalSumVal = document.getElementById('totalSumVal');
   const targetManifest = document.getElementById('targetManifest');
   const tideFill = document.getElementById('tideFill');
   const tideText = document.getElementById('tideText');
@@ -288,6 +289,8 @@
     winchAngle: 0,
     pointerStage: { x: ROD_XS[2], y: RAIL_Y, inside: false },
     hoverTarget: null,
+    drag: null, // { rod, kind: 'heaven'|'earth', index, startX, startY, currY, moved }
+    colPulleyAngles: Array(NUM_RODS).fill(0),
     rods: [],
     harpoon: null,
     crabs: [],
@@ -520,6 +523,7 @@
     state.crabs = [];
     state.pearls = [];
     state.harpoon = null;
+    state.drag = null;
 
     const targets = generateWaveTargets(wave);
     state.rods = targets.map((t, i) => createRod(i, t));
@@ -601,6 +605,7 @@
     state.crabs = [];
     state.pearls = [];
     state.harpoon = null;
+    state.drag = null;
     setupMenuPreview();
     titleOverlay.classList.remove('hidden');
     pauseOverlay.classList.add('hidden');
@@ -627,6 +632,7 @@
   }
 
   function togglePause() {
+    state.drag = null;
     if (state.phase === 'playing') {
       state.phase = 'paused';
       pauseOverlay.classList.remove('hidden');
@@ -639,6 +645,7 @@
   function triggerGameOver(reason = 'WINDS SHIFTED') {
     state.phase = 'gameover';
     state.harpoon = null;
+    state.drag = null;
     const prevBest = loadBest(state.mode);
     const isNewBest = state.score > prevBest;
     if (isNewBest) {
@@ -674,6 +681,8 @@
     setTextCached('best', bestVal, Math.max(state.best, state.score).toLocaleString());
     setTextCached('mode', modeTag, state.mode === 'blitz' ? 'BLITZ' : 'VOYAGE');
     setTextCached('wave', waveLabel, `WAVE ${state.wave}`);
+    const totalSum = state.rods.reduce((acc, r) => acc + rodValue(r), 0);
+    setTextCached('totalSum', totalSumVal, String(totalSum));
     setTextCached('manifest', targetManifest, state.rods.map((r) => (r.locked ? '•' : r.target)).join(''));
 
     const ratio = state.tideMax > 0 ? clamp(state.tideTime / state.tideMax, 0, 1) : 0;
@@ -795,6 +804,7 @@
     };
 
     state.carriageRecoil = 11;
+    state.colPulleyAngles[action.rod] = (state.colPulleyAngles[action.rod] || 0) + 1.2;
     AudioEngine.playLaunch(overdrive);
     spawnParticles(targetX, RAIL_Y - 22, 6, overdrive ? '#ffd978' : '#ffe6b0', 115, 1.3, -Math.PI / 2, 2.5);
   }
@@ -1170,9 +1180,159 @@
     fireHarpoon({ type: 'earth_up', rod: hit.rod });
   }
 
+  function stepRodValue(rodIdx, delta) {
+    const rod = state.rods[rodIdx];
+    if (!rod || rod.locked) {
+      AudioEngine.playTick(680);
+      return;
+    }
+    const next = clamp(rodValue(rod) + delta, 0, 9);
+    if (next === rodValue(rod)) {
+      AudioEngine.playTick(180);
+      return;
+    }
+    const nextH = next >= 5;
+    const nextE = next % 5;
+    const hChanged = nextH !== rod.heavenActive;
+    rod.heavenActive = nextH;
+    rod.earthActive = nextE;
+    if (hChanged) {
+      rod.heavenVel = nextH ? 400 : -400;
+      rod.heavenSquash = 0.25;
+      AudioEngine.playHeavenSlam();
+    } else if (delta > 0) {
+      rod.earthVel[Math.max(0, nextE - 1)] = -380;
+      rod.earthSquash[Math.max(0, nextE - 1)] = 0.22;
+      AudioEngine.playEarthClack(1);
+    } else {
+      rod.earthVel[Math.min(EARTH_COUNT - 1, nextE)] = 300;
+      rod.earthSquash[Math.min(EARTH_COUNT - 1, nextE)] = 0.16;
+      AudioEngine.playReelBack();
+    }
+    state.colPulleyAngles[rodIdx] = (state.colPulleyAngles[rodIdx] || 0) + (delta > 0 ? 0.9 : -0.9);
+    state.carriageRecoil = 6;
+    checkRodMatch(rod);
+    updateHUD();
+  }
+
+  function applyDragSlide(sy) {
+    const d = state.drag;
+    if (!d) return;
+    const rod = state.rods[d.rod];
+    if (!rod || rod.locked) return;
+
+    const prevY = d.currY;
+    d.currY = sy;
+    if (Math.hypot(state.pointerStage.x - d.startX, sy - d.startY) > 7) {
+      d.moved = true;
+    }
+    if (!d.moved) return;
+
+    // Spin the column's dedicated winch pulley proportionally to cable drag
+    const dy = sy - prevY;
+    state.colPulleyAngles[d.rod] = (state.colPulleyAngles[d.rod] || 0) + dy * 0.085;
+    state.winchAngle += dy * 0.04;
+
+    if (d.kind === 'heaven') {
+      const minY = heavenRestY(false);
+      const maxY = heavenRestY(true);
+      const clampedY = clamp(sy, minY, maxY);
+      rod.heavenY = clampedY;
+      rod.heavenVel = 0;
+
+      const midY = (minY + maxY) * 0.5;
+      const shouldBeActive = clampedY >= midY;
+      if (shouldBeActive !== rod.heavenActive) {
+        rod.heavenActive = shouldBeActive;
+        rod.heavenSquash = 0.24;
+        if (shouldBeActive) {
+          AudioEngine.playHeavenSlam();
+          spawnParticles(rod.x, BEAM_Y, 10, '#f7b25a', 150, Math.PI, -Math.PI / 2, 3.0);
+        } else {
+          AudioEngine.playReelBack();
+        }
+        updateHUD();
+      }
+    } else if (d.kind === 'earth') {
+      const idx = d.index;
+      const topLimit = earthRestY(idx, true);
+      const botLimit = earthRestY(idx, false);
+      const clampedY = clamp(sy, topLimit, botLimit);
+      rod.earthY[idx] = clampedY;
+      rod.earthVel[idx] = 0;
+
+      // Visually push/pull neighboring beads stacked along the same cable
+      for (let i = 0; i < idx; i++) {
+        const maxAllowed = clampedY - (idx - i) * EARTH_STEP;
+        if (rod.earthY[i] > maxAllowed) {
+          rod.earthY[i] = Math.max(earthRestY(i, true), maxAllowed);
+          rod.earthVel[i] = 0;
+        }
+      }
+      for (let i = idx + 1; i < EARTH_COUNT; i++) {
+        const minAllowed = clampedY + (i - idx) * EARTH_STEP;
+        if (rod.earthY[i] < minAllowed) {
+          rod.earthY[i] = Math.min(earthRestY(i, false), minAllowed);
+          rod.earthVel[i] = 0;
+        }
+      }
+
+      // Immediate live sum update as bead crosses cable midpoint
+      const midY = (topLimit + botLimit) * 0.5;
+      let newCount = rod.earthActive;
+      if (clampedY <= midY && idx >= rod.earthActive) {
+        newCount = idx + 1;
+      } else if (clampedY > midY && idx < rod.earthActive) {
+        newCount = idx;
+      }
+
+      if (newCount !== rod.earthActive) {
+        const diff = newCount - rod.earthActive;
+        rod.earthActive = newCount;
+        rod.earthSquash[idx] = 0.2;
+        if (diff > 0) {
+          AudioEngine.playEarthClack(diff);
+          spawnParticles(rod.x, BEAM_BOTTOM + 4, 6 + diff * 2, '#72e3d4', 130, Math.PI, Math.PI / 2, 2.8);
+        } else {
+          AudioEngine.playReelBack();
+        }
+        updateHUD();
+      }
+    }
+  }
+
+  function finishDrag() {
+    const d = state.drag;
+    if (!d) return;
+    state.drag = null;
+
+    const rod = state.rods[d.rod];
+    if (!rod) return;
+
+    if (!d.moved) {
+      if (d.kind === 'heaven') {
+        fireHarpoon({ type: 'heaven_toggle', rod: d.rod });
+      } else {
+        const idx = d.index;
+        const newCount = idx < rod.earthActive ? idx : idx + 1;
+        fireHarpoon({ type: 'earth_set', rod: d.rod, index: idx, newCount });
+      }
+      return;
+    }
+
+    checkRodMatch(rod);
+    updateHUD();
+  }
+
   canvas.addEventListener('pointermove', (e) => {
     const pt = clientToStage(e.clientX, e.clientY);
     state.pointerStage = { x: pt.x, y: pt.y, inside: true };
+
+    if (state.drag) {
+      applyDragSlide(pt.y);
+      return;
+    }
+
     if (state.phase === 'playing') {
       state.hoverTarget = getHoverTarget(pt.x, pt.y);
       const nearest = findNearestRod(pt.x);
@@ -1187,13 +1347,52 @@
 
   canvas.addEventListener('pointerleave', () => {
     state.pointerStage.inside = false;
-    state.hoverTarget = null;
+    if (!state.drag) state.hoverTarget = null;
   });
 
   canvas.addEventListener('pointerdown', (e) => {
     if (e.button === 2) return;
     const pt = clientToStage(e.clientX, e.clientY);
+    state.pointerStage = { x: pt.x, y: pt.y, inside: true };
+
+    if (state.phase !== 'playing') return;
+    AudioEngine.ensure();
+
+    const hit = getHoverTarget(pt.x, pt.y);
+    if (hit && (hit.type === 'heaven' || hit.type === 'earth_bead')) {
+      const rod = state.rods[hit.rod];
+      if (rod && !rod.locked) {
+        flushPendingHarpoon();
+        state.selectedRod = hit.rod;
+        state.drag = {
+          rod: hit.rod,
+          kind: hit.type === 'heaven' ? 'heaven' : 'earth',
+          index: hit.index ?? 0,
+          startX: pt.x,
+          startY: pt.y,
+          currY: pt.y,
+          moved: false,
+        };
+        canvas.style.cursor = 'grabbing';
+        return;
+      }
+    }
+
     handlePointerAction(pt.x, pt.y, false);
+  });
+
+  window.addEventListener('pointerup', () => {
+    if (state.drag) {
+      canvas.style.cursor = 'crosshair';
+      finishDrag();
+    }
+  });
+
+  window.addEventListener('pointercancel', () => {
+    if (state.drag) {
+      canvas.style.cursor = 'crosshair';
+      state.drag = null;
+    }
   });
 
   canvas.addEventListener('contextmenu', (e) => {
@@ -1252,6 +1451,10 @@
       fireHarpoon({ type: 'earth_down', rod: state.selectedRod });
     } else if (key === 'e' || key === 'q') {
       fireHarpoon({ type: 'clear', rod: state.selectedRod });
+    } else if (key === '+' || key === '=') {
+      stepRodValue(state.selectedRod, 1);
+    } else if (key === '-' || key === '_') {
+      stepRodValue(state.selectedRod, -1);
     } else if (key >= '1' && key <= '5') {
       state.selectedRod = parseInt(key, 10) - 1;
       AudioEngine.playTick(280 + state.selectedRod * 24);
@@ -1360,24 +1563,33 @@
       rod.jamFlash = Math.max(0, rod.jamFlash - dt * 2.2);
       if (rod.locked) rod.lockTime += dt;
 
-      const hGoal = heavenRestY(rod.heavenActive);
-      const hForce = (hGoal - rod.heavenY) * 280;
-      rod.heavenVel = (rod.heavenVel + hForce * dt) * Math.exp(-15 * dt);
-      rod.heavenY += rod.heavenVel * dt;
-      if (Math.abs(hGoal - rod.heavenY) < 0.25 && Math.abs(rod.heavenVel) < 2) {
-        rod.heavenY = hGoal;
-        rod.heavenVel = 0;
+      // Heaven bead spring (skip when directly dragged by pointer)
+      const isDraggingHeaven = state.drag && state.drag.rod === rod.index && state.drag.kind === 'heaven' && state.drag.moved;
+      if (!isDraggingHeaven) {
+        const hGoal = heavenRestY(rod.heavenActive);
+        const hForce = (hGoal - rod.heavenY) * 280;
+        rod.heavenVel = (rod.heavenVel + hForce * dt) * Math.exp(-15 * dt);
+        rod.heavenY += rod.heavenVel * dt;
+        if (Math.abs(hGoal - rod.heavenY) < 0.25 && Math.abs(rod.heavenVel) < 2) {
+          rod.heavenY = hGoal;
+          rod.heavenVel = 0;
+        }
       }
       rod.heavenSquash = Math.max(0, rod.heavenSquash - dt * 2.2);
 
+      // Earth bead springs (skip actively dragged bead)
+      const isDraggingEarth = state.drag && state.drag.rod === rod.index && state.drag.kind === 'earth' && state.drag.moved;
       for (let i = 0; i < EARTH_COUNT; i++) {
-        const goal = earthRestY(i, i < rod.earthActive);
-        const force = (goal - rod.earthY[i]) * 310;
-        rod.earthVel[i] = (rod.earthVel[i] + force * dt) * Math.exp(-16 * dt);
-        rod.earthY[i] += rod.earthVel[i] * dt;
-        if (Math.abs(goal - rod.earthY[i]) < 0.25 && Math.abs(rod.earthVel[i]) < 2) {
-          rod.earthY[i] = goal;
-          rod.earthVel[i] = 0;
+        const isHeld = isDraggingEarth && i === state.drag.index;
+        if (!isHeld) {
+          const goal = earthRestY(i, i < rod.earthActive);
+          const force = (goal - rod.earthY[i]) * 310;
+          rod.earthVel[i] = (rod.earthVel[i] + force * dt) * Math.exp(-16 * dt);
+          rod.earthY[i] += rod.earthVel[i] * dt;
+          if (Math.abs(goal - rod.earthY[i]) < 0.25 && Math.abs(rod.earthVel[i]) < 2) {
+            rod.earthY[i] = goal;
+            rod.earthVel[i] = 0;
+          }
         }
         rod.earthSquash[i] = Math.max(0, rod.earthSquash[i] - dt * 2.4);
       }
@@ -2502,9 +2714,14 @@
       const rod = state.rods[i];
       const isActive = i === state.selectedRod && state.phase === 'playing';
 
-      // Faint winch tension cables flanking each wooden rod
-      ctx.strokeStyle = 'rgba(235, 204, 146, 0.18)';
-      ctx.lineWidth = 1;
+      // Designated vertical winch-tether cables flanking each column rod
+      const isDraggedCol = state.drag && state.drag.rod === i;
+      ctx.strokeStyle = isDraggedCol
+        ? 'rgba(255, 228, 128, 0.72)'
+        : isActive
+        ? 'rgba(246, 214, 152, 0.34)'
+        : 'rgba(235, 204, 146, 0.18)';
+      ctx.lineWidth = isDraggedCol ? 2.1 : 1.1;
       ctx.beginPath();
       ctx.moveTo(rx - 14, FRAME_Y + 2);
       ctx.lineTo(rx - 14, FRAME_Y + FRAME_H - 2);
@@ -2536,17 +2753,42 @@
         ctx.fillRect(rx - 44, FRAME_Y + 2, 88, FRAME_H - 4);
       }
 
-      // Small column footer brass numeral plaque (`I` .. `V`)
-      ctx.fillStyle = isActive ? '#fce5ab' : 'rgba(248, 232, 198, 0.72)';
-      ctx.font = '700 11px Georgia, "Palatino Linotype", serif';
+      // Dedicated per-column spinning pulley wheel at top frame rail
+      drawPulleyWheel(rx, FRAME_Y - 1, 8.5, state.colPulleyAngles[i] || 0);
+
+      // Carved inlaid column footer odometer plaque (Roman column index + LIVE numerical sum)
+      const colSum = rodValue(rod);
+      const colMatch = colSum === rod.target;
+      const pw = 76;
+      const ph = 20;
+      const py = FRAME_Y + FRAME_H + 1;
+      roundRectPath(rx - pw * 0.5, py, pw, ph, 10);
+      ctx.fillStyle = rod.locked
+        ? '#145947'
+        : colMatch
+        ? '#1c6c52'
+        : colSum > rod.target
+        ? '#6c2419'
+        : '#1e2a36';
+      ctx.fill();
+      ctx.strokeStyle = rod.locked || colMatch
+        ? '#7effcf'
+        : colSum > rod.target
+        ? '#ff9475'
+        : isActive
+        ? '#fce5ab'
+        : 'rgba(220, 168, 82, 0.72)';
+      ctx.lineWidth = isActive ? 1.9 : 1.3;
+      ctx.stroke();
+
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(`COL ${ROMAN_COLS[i]}`, rx, FRAME_Y + FRAME_H + 11);
-
-      // Small top winch guide bracket on inner frame rail
-      ctx.fillStyle = '#c8923d';
-      roundRectPath(rx - 9, FRAME_Y - 5, 18, 9, 3);
-      ctx.fill();
+      ctx.fillStyle = 'rgba(248, 232, 198, 0.75)';
+      ctx.font = '700 10px Georgia, "Palatino Linotype", serif';
+      ctx.fillText(`${ROMAN_COLS[i]} :`, rx - 13, py + 10.5);
+      ctx.fillStyle = rod.locked || colMatch ? '#dfffef' : colSum > rod.target ? '#ffc9ba' : '#fff5de';
+      ctx.font = '800 12.5px "Segoe UI", system-ui, sans-serif';
+      ctx.fillText(String(colSum), rx + 12, py + 10.5);
     }
 
     // Carved Mahogany & Brass Reckoning Beam
@@ -2941,6 +3183,30 @@
     const aimAngle = Math.atan2(aimTargetY - (cy - 24), aimTargetX - cx) + Math.PI * 0.5;
     const barrelAngle = state.harpoon ? aimAngle * 0.65 : 0;
 
+    // Live winch tether cable attached directly to any bead being dragged
+    if (state.drag && state.drag.moved) {
+      const dr = state.rods[state.drag.rod];
+      if (dr) {
+        const beadY = state.drag.kind === 'heaven' ? dr.heavenY : dr.earthY[state.drag.index];
+        ctx.save();
+        ctx.beginPath();
+        ctx.moveTo(cx, cy - 22);
+        ctx.quadraticCurveTo((cx + dr.x) * 0.5, (cy - 22 + beadY) * 0.5, dr.x, beadY);
+        ctx.strokeStyle = '#ffe588';
+        ctx.lineWidth = 3;
+        ctx.stroke();
+
+        ctx.beginPath();
+        ctx.arc(dr.x, beadY, 7, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 240, 180, 0.35)';
+        ctx.fill();
+        ctx.strokeStyle = '#ffe99a';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+
     // Live braided winch cable & barbed brass harpoon head
     if (state.harpoon) {
       const hp = state.harpoon;
@@ -3022,15 +3288,15 @@
     ctx.lineWidth = 1.4;
     ctx.strokeRect(-5, -22, 10, 22);
 
-    if (!state.harpoon) {
+    if (!state.harpoon && !(state.drag && state.drag.moved)) {
       ctx.fillStyle = state.overdriveTimer > 0 ? '#fff0a3' : '#f5d896';
       ctx.strokeStyle = '#6e4516';
       ctx.lineWidth = 1.4;
       ctx.beginPath();
-      ctx.moveTo(0, -40);
-      ctx.lineTo(9, -18);
-      ctx.lineTo(0, -23);
-      ctx.lineTo(-9, -18);
+      ctx.moveTo(0, -34);
+      ctx.lineTo(8, -16);
+      ctx.lineTo(0, -21);
+      ctx.lineTo(-8, -16);
       ctx.closePath();
       ctx.fill();
       ctx.stroke();
