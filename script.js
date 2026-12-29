@@ -1822,6 +1822,16 @@
     const dir = dstIdx > srcIdx ? '→' : '←';
     spawnPopup((src.x + dst.x) * 0.5, fromY - 22, `MOVE ${valMoved} ${dir}`, '#ffe994', 15);
 
+    // Cross-node transfer bonus across the dual-node winch junction in 7-column mode!
+    const crossedNodes = NUM_RODS >= 7 && ((srcIdx <= 2 && dstIdx >= 3) || (srcIdx >= 3 && dstIdx <= 2));
+    if (crossedNodes) {
+      state.score += 180;
+      state.winchAngle += 2.2;
+      spawnSnapTether((ROD_XS[2] + ROD_XS[3]) * 0.5, FRAME_Y - 8, dst.x, toY, 18, '#8effd2', 0.44);
+      spawnPopup((src.x + dst.x) * 0.5, FRAME_Y + 52, 'CROSS-NODE +180!', '#8effd2', 14);
+      if (src.snappedTimer > 0) src.snappedTimer = Math.max(0, src.snappedTimer - 2.0);
+    }
+
     const rc = state.repositionChallenge;
     if (rc && rc.src === srcIdx && rc.dst === dstIdx) {
       state.repositionChallenge = null;
@@ -2397,20 +2407,22 @@
       if ((state.mode === 'voyage' && state.wave >= 2) || state.mode === 'storm') {
         state.unstableTimerSpawn -= dt;
         if (state.unstableTimerSpawn <= 0) {
-          const maxUnstable = state.wave >= 5 ? 2 : 1;
+          const maxUnstable = state.mode === 'storm' ? (state.wave >= 3 ? 3 : 2) : state.wave >= 5 ? 2 : 1;
           const currUnstable = state.rods.filter((r) => r.unstableTimer > 0 || r.snappedTimer > 0).length;
           if (currUnstable < maxUnstable) {
             const open = state.rods.filter((r) => !r.locked && r.unstableTimer <= 0 && r.snappedTimer <= 0);
             if (open.length) {
               const pick = open[Math.floor(Math.random() * open.length)];
-              pick.unstableTimer = 10.5;
-              pick.cableWear = 0.12;
+              pick.unstableTimer = state.mode === 'storm' ? 8.2 : 10.5;
+              pick.cableWear = state.mode === 'storm' ? 0.24 : 0.12;
               twangColumnCable(pick.index, 9);
               AudioEngine.playGustWarning();
               spawnPopup(pick.x, FRAME_Y + 24, 'UNSTABLE!', '#ffbc82', 13);
             }
           }
-          state.unstableTimerSpawn = Math.max(6.5, 11.5 - state.wave * 0.6) + Math.random() * 2;
+          state.unstableTimerSpawn = state.mode === 'storm'
+            ? Math.max(4.6, 8.8 - state.wave * 0.6) + Math.random() * 1.5
+            : Math.max(6.5, 11.5 - state.wave * 0.6) + Math.random() * 2;
         }
       }
 
@@ -4080,6 +4092,65 @@
           const dir = rc.dst > rc.src ? '→' : '←';
           ctx.fillText(`SHIFT ${dir} ${rc.timer.toFixed(0)}s`, mx, arcY - 14);
           ctx.restore();
+        }
+      }
+
+      // Dual-Node Winch-Tether Junction Assembly (splits 7-col Storm Dock into NODE A & NODE B!)
+      if (NUM_RODS >= 7 && state.rods.length === 7) {
+        const jx = (ROD_XS[2] + ROD_XS[3]) * 0.5;
+
+        // Vertical brass-and-walnut divider stanchion between Node A and Node B
+        const stGrad = ctx.createLinearGradient(jx - 9, 0, jx + 9, 0);
+        stGrad.addColorStop(0, '#3a1f0e');
+        stGrad.addColorStop(0.5, '#7a4623');
+        stGrad.addColorStop(1, '#2b160a');
+        ctx.fillStyle = stGrad;
+        ctx.fillRect(jx - 7, FRAME_Y - 12, 14, FRAME_H + 24);
+        ctx.strokeStyle = '#dca852';
+        ctx.lineWidth = 1.6;
+        ctx.strokeRect(jx - 7, FRAME_Y - 12, 14, FRAME_H + 24);
+
+        // 1. Upper Hoist Winch-Tether Assembly linking Node A & Node B top rails
+        drawBraidedTether(ROD_XS[0], FRAME_Y - 18, jx, FRAME_Y - 30, 2, state.time * 4, 0.9, '#e5c17a', 2.4);
+        drawBraidedTether(jx, FRAME_Y - 30, ROD_XS[6], FRAME_Y - 18, 2, -state.time * 4, 0.9, '#e5c17a', 2.4);
+        drawPulleyWheel(jx, FRAME_Y - 26, 11, state.winchAngle * 1.4);
+
+        // 2. Mid Cross-Beam Tension Coupler (copper twin conduits bridging reckoning beam)
+        drawBraidedTether(jx - 26, BEAM_Y + 6, jx + 26, BEAM_Y + 6, 1.5, state.time * 12, 0.98, '#ffda88', 2.2);
+        drawBraidedTether(jx - 26, BEAM_BOTTOM - 6, jx + 26, BEAM_BOTTOM - 6, 1.5, -state.time * 12, 0.98, '#7cf2d6', 2.2);
+
+        // 3. Lower Bridge Anchor Chain linking Node A & Node B bottoms
+        ctx.save();
+        ctx.strokeStyle = 'rgba(218, 174, 92, 0.56)';
+        ctx.lineWidth = 2.4;
+        ctx.setLineDash([5, 4]);
+        ctx.beginPath();
+        ctx.moveTo(ROD_XS[1], FRAME_Y + FRAME_H + 26);
+        ctx.quadraticCurveTo(jx, FRAME_Y + FRAME_H + 40, ROD_XS[5], FRAME_Y + FRAME_H + 26);
+        ctx.stroke();
+        ctx.setLineDash([]);
+        ctx.restore();
+
+        // Live independent Node A (I-III) and Node B (IV-VII) Sub-Sum Plaques
+        const nodes = [
+          { label: 'NODE A', slice: state.rods.slice(0, 3), cx: (ROD_XS[0] + ROD_XS[2]) * 0.5 },
+          { label: 'NODE B', slice: state.rods.slice(3, 7), cx: (ROD_XS[3] + ROD_XS[6]) * 0.5 },
+        ];
+        for (const nd of nodes) {
+          const cur = nd.slice.reduce((a, r) => a + rodValue(r), 0);
+          const tgt = nd.slice.reduce((a, r) => a + r.target, 0);
+          const allOk = nd.slice.every((r) => rodValue(r) === r.target);
+          roundRectPath(nd.cx - 56, FRAME_Y - 76, 112, 16, 8);
+          ctx.fillStyle = allOk ? 'rgba(20, 89, 71, 0.9)' : 'rgba(34, 44, 58, 0.88)';
+          ctx.fill();
+          ctx.strokeStyle = allOk ? '#86ffd1' : 'rgba(235, 198, 122, 0.65)';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = allOk ? '#d9fff0' : '#ffe8a8';
+          ctx.font = '800 9px "Segoe UI", system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`${nd.label} · Σ ${cur}/${tgt}${allOk ? ' ✓' : ''}`, nd.cx, FRAME_Y - 68);
         }
       }
 
