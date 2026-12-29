@@ -512,10 +512,59 @@ kbd {
   margin-bottom: 2px;
 }
 
-.badge-calm { background: rgba(58, 169, 162, 0.26); color: #96f7e8; }
-.badge-std { background: rgba(226, 131, 48, 0.28); color: #ffd49c; }
-.badge-hard { background: rgba(217, 90, 66, 0.3); color: #ffb39f; }
-.badge-fast { background: rgba(250, 224, 160, 0.24); color: #fff1b8; }
+.badge-easy { background: rgba(58, 169, 162, 0.28); color: #96f7e8; }
+.badge-medium { background: rgba(232, 168, 56, 0.3); color: #ffe09e; }
+.badge-hard { background: rgba(217, 90, 66, 0.34); color: #ffb39f; }
+
+.level-grid-5 {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.level-card-final {
+  grid-column: 1 / -1;
+}
+
+.level-card.locked {
+  opacity: 0.56;
+  cursor: not-allowed;
+  filter: grayscale(0.42);
+}
+
+.level-card.locked:hover {
+  transform: none;
+  border-color: rgba(242, 204, 128, 0.32);
+}
+
+.level-card.completed {
+  border-color: rgba(114, 240, 198, 0.62);
+}
+
+.level-status {
+  margin-top: 2px;
+  font-size: 10px;
+  font-weight: 800;
+  letter-spacing: 0.12em;
+  color: rgba(250, 224, 160, 0.85);
+}
+
+.level-card.completed .level-status {
+  color: #8cf5cf;
+}
+
+.level-card.locked .level-status {
+  color: rgba(200, 210, 220, 0.72);
+}
+
+.progress-line {
+  font-size: 11px;
+  letter-spacing: 0.14em;
+  color: rgba(255, 245, 224, 0.74);
+  margin-bottom: 2px;
+}
+
+.progress-line strong {
+  color: #8cf5cf;
+}
 
 .overlay-actions {
   display: flex;

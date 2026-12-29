@@ -114,39 +114,47 @@
       <div class="card card-wide">
         <div class="emblem-code">DOCK MANIFEST</div>
         <h2 class="overlay-heading">SELECT LEVEL</h2>
-        <div class="level-grid">
-          <button id="modeTrainingBtn" class="level-card" type="button" data-mode="training">
-            <span class="level-badge badge-calm">CALM</span>
-            <strong>TRAINING</strong>
-            <span class="level-meta">5 Columns · Guided</span>
-            <span class="level-desc">No wind gusts or hazards. Learn bead sliding and column balancing.</span>
-            <span class="level-best">BEST <b id="bestTraining">0</b></span>
+        <div class="level-grid level-grid-5" id="levelGrid">
+          <button class="level-card active" type="button" data-level="1">
+            <span class="level-badge badge-easy">EASY</span>
+            <strong>1 · Calm Harbour</strong>
+            <span class="level-meta">5 Cols · Guided</span>
+            <span class="level-desc">Calm sky-whale dock. Learn to slide beads & balance sums.</span>
+            <span class="level-status" id="lvlStatus1">READY</span>
           </button>
-          <button id="modeVoyageBtn" class="level-card active" type="button" data-mode="voyage">
-            <span class="level-badge badge-std">CLASSIC</span>
-            <strong>VOYAGE</strong>
-            <span class="level-meta">5 Columns · Escalating</span>
-            <span class="level-desc">Balanced waves with gusts, sky-beetles, unstable cables & pearls.</span>
-            <span class="level-best">BEST <b id="bestVoyage">0</b></span>
+          <button class="level-card" type="button" data-level="2">
+            <span class="level-badge badge-easy">EASY</span>
+            <strong>2 · Trade Winds</strong>
+            <span class="level-meta">5 Cols · Light Gusts</span>
+            <span class="level-desc">Gentle crosswinds stir exposed dock tokens near ledges.</span>
+            <span class="level-status" id="lvlStatus2">LOCKED</span>
           </button>
-          <button id="modeStormBtn" class="level-card" type="button" data-mode="storm">
-            <span class="level-badge badge-hard">FINAL PUZZLE</span>
-            <strong>STORM 7-COL</strong>
-            <span class="level-meta">7 Columns · 2 Nodes</span>
-            <span class="level-desc">Node A & B linked by winches. Seal the Wave 3 Final Ledger to win.</span>
-            <span class="level-best">BEST <b id="bestStorm">0</b></span>
+          <button class="level-card" type="button" data-level="3">
+            <span class="level-badge badge-medium">MEDIUM</span>
+            <strong>3 · Reef Crossing</strong>
+            <span class="level-meta">5 Cols · Hazards</span>
+            <span class="level-desc">Sky-beetles & unstable cables join periodic wind gusts.</span>
+            <span class="level-status" id="lvlStatus3">LOCKED</span>
           </button>
-          <button id="modeBlitzBtn" class="level-card" type="button" data-mode="blitz">
-            <span class="level-badge badge-fast">SPRINT</span>
-            <strong>BLITZ 60s</strong>
-            <span class="level-meta">5 Columns · Timed</span>
-            <span class="level-desc">Fast 60-second scoring sprint. +4.5s per cleared ledger.</span>
-            <span class="level-best">BEST <b id="bestBlitz">0</b></span>
+          <button class="level-card" type="button" data-level="4">
+            <span class="level-badge badge-medium">MEDIUM</span>
+            <strong>4 · Gale Bridge</strong>
+            <span class="level-meta">7 Cols · 2 Nodes</span>
+            <span class="level-desc">Interconnected Node A & B with winch-tether transfers.</span>
+            <span class="level-status" id="lvlStatus4">LOCKED</span>
+          </button>
+          <button class="level-card level-card-final" type="button" data-level="5">
+            <span class="level-badge badge-hard">HARD</span>
+            <strong>5 · Final Ledger</strong>
+            <span class="level-meta">7 Cols · Σ 52 · Climax</span>
+            <span class="level-desc">Strong gusts, snapping cables & exposed ledges. Seal all 7!</span>
+            <span class="level-status" id="lvlStatus5">LOCKED</span>
           </button>
         </div>
+        <div class="progress-line">PROGRESS: <strong id="levelsProgressText">0 / 5 COMPLETED</strong></div>
         <div class="overlay-actions">
           <button id="levelsBackBtn" class="ghost-btn" type="button">← BACK TO HOME</button>
-          <button id="levelsPlayBtn" class="primary-btn" type="button">LAUNCH SELECTED</button>
+          <button id="levelsPlayBtn" class="primary-btn" type="button">PLAY LEVEL 1</button>
         </div>
       </div>
     </section>
@@ -251,8 +259,9 @@
           </div>
         </div>
         <div class="btn-stack">
+          <button id="nextLevelBtn" class="primary-btn hidden" type="button">NEXT LEVEL →</button>
           <button id="retryBtn" class="primary-btn" type="button">PLAY AGAIN</button>
-          <button id="menuFromGoBtn" class="ghost-btn" type="button">CHANGE MODE</button>
+          <button id="menuFromGoBtn" class="ghost-btn" type="button">LEVEL SELECT</button>
         </div>
       </div>
     </section>

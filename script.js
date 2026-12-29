@@ -51,14 +51,10 @@
   const settingShakeState = document.getElementById('settingShakeState');
   const settingResetBtn = document.getElementById('settingResetBtn');
   const settingResetState = document.getElementById('settingResetState');
-  const bestTraining = document.getElementById('bestTraining');
-  const bestVoyage = document.getElementById('bestVoyage');
-  const bestStorm = document.getElementById('bestStorm');
-  const bestBlitz = document.getElementById('bestBlitz');
-  const modeTrainingBtn = document.getElementById('modeTrainingBtn');
-  const modeVoyageBtn = document.getElementById('modeVoyageBtn');
-  const modeStormBtn = document.getElementById('modeStormBtn');
-  const modeBlitzBtn = document.getElementById('modeBlitzBtn');
+  const levelGrid = document.getElementById('levelGrid');
+  const levelCards = levelGrid ? Array.from(levelGrid.querySelectorAll('.level-card')) : [];
+  const levelsProgressText = document.getElementById('levelsProgressText');
+  const nextLevelBtn = document.getElementById('nextLevelBtn');
   const playBtn = document.getElementById('playBtn');
   const titleBestVal = document.getElementById('titleBestVal');
 
@@ -87,8 +83,42 @@
     voyage: 'g1689_harpoon_abacus_best_voyage',
     storm: 'g1689_harpoon_abacus_best_storm',
     blitz: 'g1689_harpoon_abacus_best_blitz',
+    progress: 'g1689_harpoon_abacus_progress_v1',
     muted: 'g1689_harpoon_abacus_muted',
   };
+
+  // Five-Level Sequential Campaign Definitions (Easy -> Medium -> Hard)
+  const LEVELS = [
+    { id: 1, name: 'Calm Harbour', diff: 'EASY', cols: 5, targets: [1, 2, 5, 3, 4], time: 90, scramble: 0, mode: 'training', gust: 'calm', crabs: false, unstable: false },
+    { id: 2, name: 'Trade Winds', diff: 'EASY', cols: 5, targets: [3, 5, 4, 6, 2], time: 72, scramble: 0, mode: 'voyage', gust: 'light', crabs: false, unstable: false },
+    { id: 3, name: 'Reef Crossing', diff: 'MEDIUM', cols: 5, targets: [6, 4, 7, 5, 8], time: 62, scramble: 1, mode: 'voyage', gust: 'normal', crabs: true, unstable: true },
+    { id: 4, name: 'Gale Bridge', diff: 'MEDIUM', cols: 7, targets: [5, 7, 4, 8, 6, 3, 7], time: 64, scramble: 2, mode: 'storm', gust: 'brisk', crabs: true, unstable: true },
+    { id: 5, name: 'Final Ledger', diff: 'HARD', cols: 7, targets: [9, 7, 8, 6, 9, 5, 8], time: 58, scramble: 3, mode: 'storm', gust: 'storm', crabs: true, unstable: true },
+  ];
+
+  function loadProgress() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEYS.progress);
+      if (!raw) return { unlocked: 1, completed: [] };
+      const parsed = JSON.parse(raw);
+      const unlocked = clamp(parseInt(parsed.unlocked, 10) || 1, 1, LEVELS.length);
+      const completed = Array.isArray(parsed.completed)
+        ? parsed.completed.filter((n) => Number.isInteger(n) && n >= 1 && n <= LEVELS.length)
+        : [];
+      return { unlocked, completed: Array.from(new Set(completed)).sort((a, b) => a - b) };
+    } catch (_) {
+      return { unlocked: 1, completed: [] };
+    }
+  }
+
+  function saveProgress(prog) {
+    try {
+      localStorage.setItem(STORAGE_KEYS.progress, JSON.stringify({
+        unlocked: clamp(prog.unlocked, 1, LEVELS.length),
+        completed: Array.from(new Set(prog.completed)).sort((a, b) => a - b),
+      }));
+    } catch (_) {}
+  }
 
   // Virtual stage dimensions (abacus frame + rail)
   const STAGE_W = 860;
@@ -334,7 +364,9 @@
 
   // ---------- Game State ----------
   const state = {
-    mode: 'voyage',
+    mode: 'training',
+    selectedLevel: 1,
+    progress: loadProgress(),
     phase: 'menu',
     time: 0,
     score: 0,
@@ -609,6 +641,10 @@
   }
 
   function generateWaveTargets(wave) {
+    const lvl = LEVELS.find((l) => l.id === state.selectedLevel);
+    if (lvl && wave === lvl.id) {
+      return lvl.targets.slice();
+    }
     // Calm beginner-friendly arrangements for Training and Wave 1!
     if (state.mode === 'training') {
       if (wave === 1) return [1, 2, 5, 3, 4];
@@ -1324,7 +1360,81 @@
     }
   }
 
-  function triggerVictory() {
+  function startLevel(levelId) {
+    const id = clamp(levelId, 1, LEVELS.length);
+    if (id > state.progress.unlocked) {
+      AudioEngine.playTick(180);
+      return;
+    }
+    const lvl = LEVELS[id - 1];
+    state.selectedLevel = id;
+    state.mode = lvl.mode;
+    applyColumnLayout(lvl.cols);
+    startNewGame(lvl.mode);
+    state.wave = id;
+    state.rods = lvl.targets.map((t, i) => createRod(i, t));
+    if (lvl.scramble > 0) {
+      const idxs = Array.from({ length: NUM_RODS }, (_, k) => k).sort(() => Math.random() - 0.5).slice(0, lvl.scramble);
+      for (const idx of idxs) {
+        const rod = state.rods[idx];
+        const presetH = Math.random() < 0.6;
+        const presetE = Math.floor(Math.random() * 4);
+        if ((presetH ? 5 : 0) + presetE !== rod.target && (presetH || presetE > 0)) {
+          rod.heavenActive = presetH;
+          rod.earthActive = presetE;
+          snapBeadPositions(rod);
+        }
+      }
+    }
+    state.tideMax = lvl.time;
+    state.tideTime = lvl.time;
+    state.gust.phase = lvl.gust === 'storm' ? 'warning' : 'calm';
+    state.gust.timer = lvl.gust === 'calm' ? 30 : lvl.gust === 'light' ? 12 : lvl.gust === 'normal' ? 7 : lvl.gust === 'brisk' ? 5 : 2.6;
+    state.gust.duration = state.gust.timer;
+    state.gust.strength = lvl.gust === 'storm' ? 0.2 : 0;
+    state.surgeRod = lvl.id >= 3 ? Math.floor(Math.random() * NUM_RODS) : -1;
+    resetDockTokens();
+    updateHUD();
+  }
+
+  function refreshProgressUI() {
+    levelCards.forEach((card) => {
+      const id = parseInt(card.dataset.level, 10);
+      const isUnlocked = id <= state.progress.unlocked;
+      const isDone = state.progress.completed.includes(id);
+      const isActive = id === state.selectedLevel;
+      card.classList.toggle('locked', !isUnlocked);
+      card.classList.toggle('completed', isDone);
+      card.classList.toggle('active', isActive && isUnlocked);
+      const st = document.getElementById(`lvlStatus${id}`);
+      if (st) {
+        st.textContent = isDone ? 'COMPLETED ✓' : isUnlocked ? 'UNLOCKED' : 'LOCKED';
+      }
+    });
+    if (levelsProgressText) {
+      levelsProgressText.textContent = `${state.progress.completed.length} / ${LEVELS.length} COMPLETED`;
+    }
+    const sel = LEVELS[state.selectedLevel - 1] || LEVELS[0];
+    if (levelsPlayBtn) levelsPlayBtn.textContent = `PLAY LEVEL ${sel.id}`;
+    if (selectedModePill) {
+      selectedModePill.innerHTML = `SELECTED: <strong>LVL ${sel.id} · ${sel.name.toUpperCase()} (${sel.diff})</strong>`;
+    }
+    titleBestVal.textContent = loadBest(sel.mode).toLocaleString();
+  }
+
+  function triggerLevelComplete() {
+    const id = state.selectedLevel;
+    const isFinal = id >= LEVELS.length;
+
+    if (!state.progress.completed.includes(id)) {
+      state.progress.completed.push(id);
+    }
+    if (!isFinal && state.progress.unlocked < id + 1) {
+      state.progress.unlocked = id + 1;
+    }
+    saveProgress(state.progress);
+    refreshProgressUI();
+
     state.phase = 'gameover';
     state.harpoon = null;
     state.drag = null;
@@ -1335,18 +1445,25 @@
       state.best = state.score;
     }
 
-    goBadge.textContent = 'HARBOUR MASTERED · VICTORY';
-    goHeading.textContent = 'FINAL LEDGER SEALED!';
+    goBadge.textContent = isFinal ? 'CAMPAIGN COMPLETE · VICTORY' : `LEVEL ${id} COMPLETE ✓`;
+    goHeading.textContent = isFinal ? 'FINAL LEDGER SEALED!' : `LEVEL ${id + 1} UNLOCKED!`;
     goScore.textContent = state.score.toLocaleString();
     goBest.textContent = state.best.toLocaleString();
-    goWave.textContent = '3/3';
+    goWave.textContent = `${id}/${LEVELS.length}`;
     goCombo.textContent = `×${state.maxCombo}`;
     newBestBanner.classList.toggle('hidden', !isNewBest);
-    titleBestVal.textContent = state.best.toLocaleString();
+    if (nextLevelBtn) {
+      nextLevelBtn.classList.toggle('hidden', isFinal);
+      if (!isFinal) nextLevelBtn.textContent = `PLAY LEVEL ${id + 1} →`;
+    }
 
     pauseOverlay.classList.add('hidden');
     gameOverOverlay.classList.remove('hidden');
     AudioEngine.playGrandReckoning();
+  }
+
+  function triggerVictory() {
+    triggerLevelComplete();
   }
 
   function triggerGrandReckoning() {
@@ -2353,11 +2470,7 @@
   };
 
   function refreshAllBests() {
-    if (bestTraining) bestTraining.textContent = loadBest('training').toLocaleString();
-    if (bestVoyage) bestVoyage.textContent = loadBest('voyage').toLocaleString();
-    if (bestStorm) bestStorm.textContent = loadBest('storm').toLocaleString();
-    if (bestBlitz) bestBlitz.textContent = loadBest('blitz').toLocaleString();
-    titleBestVal.textContent = loadBest(state.mode).toLocaleString();
+    refreshProgressUI();
   }
 
   function showMenuScreen(target) {
@@ -2365,7 +2478,7 @@
     levelsOverlay.classList.toggle('hidden', target !== 'levels');
     instructionsOverlay.classList.toggle('hidden', target !== 'instructions');
     settingsOverlay.classList.toggle('hidden', target !== 'settings');
-    if (target === 'levels' || target === 'home') refreshAllBests();
+    if (target === 'levels' || target === 'home') refreshProgressUI();
     AudioEngine.playTick(target === 'home' ? 360 : 480);
   }
 
@@ -2376,22 +2489,22 @@
     settingShakeState.classList.toggle('off', !state.shakeEnabled);
   }
 
-  const setModeButtons = (mode) => {
-    state.mode = mode;
-    modeTrainingBtn.classList.toggle('active', mode === 'training');
-    modeVoyageBtn.classList.toggle('active', mode === 'voyage');
-    modeStormBtn.classList.toggle('active', mode === 'storm');
-    modeBlitzBtn.classList.toggle('active', mode === 'blitz');
-    selectedModePill.innerHTML = `SELECTED: <strong>${MODE_LABELS[mode] || 'VOYAGE'}</strong>`;
-    titleBestVal.textContent = loadBest(mode).toLocaleString();
-    setupMenuPreview();
-    AudioEngine.playTick(420);
-  };
-
-  modeTrainingBtn.addEventListener('click', () => setModeButtons('training'));
-  modeVoyageBtn.addEventListener('click', () => setModeButtons('voyage'));
-  modeStormBtn.addEventListener('click', () => setModeButtons('storm'));
-  modeBlitzBtn.addEventListener('click', () => setModeButtons('blitz'));
+  levelCards.forEach((card) => {
+    card.addEventListener('click', () => {
+      const id = parseInt(card.dataset.level, 10);
+      if (id > state.progress.unlocked) {
+        AudioEngine.playTick(180);
+        return;
+      }
+      state.selectedLevel = id;
+      const lvl = LEVELS[id - 1];
+      state.mode = lvl.mode;
+      applyColumnLayout(lvl.cols);
+      setupMenuPreview();
+      refreshProgressUI();
+      AudioEngine.playTick(440);
+    });
+  });
 
   openLevelsBtn.addEventListener('click', () => showMenuScreen('levels'));
   openInstructionsBtn.addEventListener('click', () => showMenuScreen('instructions'));
@@ -2401,7 +2514,7 @@
     showMenuScreen('settings');
   });
   levelsBackBtn.addEventListener('click', () => showMenuScreen('home'));
-  levelsPlayBtn.addEventListener('click', () => startNewGame(state.mode));
+  levelsPlayBtn.addEventListener('click', () => startLevel(state.selectedLevel));
   instructionsBackBtn.addEventListener('click', () => showMenuScreen('home'));
   settingsBackBtn.addEventListener('click', () => showMenuScreen('home'));
 
@@ -2424,24 +2537,36 @@
       localStorage.removeItem(STORAGE_KEYS.voyage);
       localStorage.removeItem(STORAGE_KEYS.storm);
       localStorage.removeItem(STORAGE_KEYS.blitz);
+      localStorage.removeItem(STORAGE_KEYS.progress);
     } catch (_) {}
+    state.progress = { unlocked: 1, completed: [] };
+    state.selectedLevel = 1;
+    state.mode = 'training';
     state.best = 0;
-    refreshAllBests();
+    applyColumnLayout(5);
+    setupMenuPreview();
+    refreshProgressUI();
     settingResetState.textContent = 'DONE!';
     AudioEngine.playTick(260);
   });
 
-  playBtn.addEventListener('click', () => startNewGame(state.mode));
+  playBtn.addEventListener('click', () => startLevel(state.selectedLevel));
   muteBtn.addEventListener('click', () => {
     AudioEngine.ensure();
     AudioEngine.toggleMute();
   });
   pauseBtn.addEventListener('click', togglePause);
   resumeBtn.addEventListener('click', togglePause);
-  restartFromPauseBtn.addEventListener('click', () => startNewGame(state.mode));
+  restartFromPauseBtn.addEventListener('click', () => startLevel(state.selectedLevel));
   menuFromPauseBtn.addEventListener('click', returnToMenu);
-  retryBtn.addEventListener('click', () => startNewGame(state.mode));
-  menuFromGoBtn.addEventListener('click', returnToMenu);
+  retryBtn.addEventListener('click', () => startLevel(state.selectedLevel));
+  if (nextLevelBtn) {
+    nextLevelBtn.addEventListener('click', () => startLevel(Math.min(LEVELS.length, state.selectedLevel + 1)));
+  }
+  menuFromGoBtn.addEventListener('click', () => {
+    returnToMenu();
+    showMenuScreen('levels');
+  });
 
   // ---------- Resize ----------
   function resize() {
@@ -2820,12 +2945,7 @@
     if (state.phase === 'wave_clear') {
       state.waveClearTimer -= dt;
       if (state.waveClearTimer <= 0) {
-        if (state.mode === 'storm' && state.wave >= 3) {
-          triggerVictory();
-        } else {
-          state.phase = 'playing';
-          setupWave(state.wave + 1, true);
-        }
+        triggerLevelComplete();
       }
       return;
     }
@@ -5219,8 +5339,8 @@
     // ---------- Boot ----------
     initAtmosphere();
     updateMuteUI();
-    state.best = loadBest('voyage');
-    titleBestVal.textContent = state.best.toLocaleString();
+    state.best = loadBest('training');
+    refreshProgressUI();
     setupMenuPreview();
     resize();
     requestAnimationFrame(frame);
