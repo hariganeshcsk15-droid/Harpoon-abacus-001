@@ -36,6 +36,7 @@
   const titleOverlay = document.getElementById('titleOverlay');
   const modeTrainingBtn = document.getElementById('modeTrainingBtn');
   const modeVoyageBtn = document.getElementById('modeVoyageBtn');
+  const modeStormBtn = document.getElementById('modeStormBtn');
   const modeBlitzBtn = document.getElementById('modeBlitzBtn');
   const playBtn = document.getElementById('playBtn');
   const titleBestVal = document.getElementById('titleBestVal');
@@ -57,12 +58,13 @@
   const menuFromGoBtn = document.getElementById('menuFromGoBtn');
 
   // ---------- Constants ----------
-  const NUM_RODS = 5;
+  let NUM_RODS = 5;
   const EARTH_COUNT = 4;
-  const ROMAN_COLS = ['I', 'II', 'III', 'IV', 'V'];
+  const ROMAN_COLS = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII'];
   const STORAGE_KEYS = {
     training: 'g1689_harpoon_abacus_best_training',
     voyage: 'g1689_harpoon_abacus_best_voyage',
+    storm: 'g1689_harpoon_abacus_best_storm',
     blitz: 'g1689_harpoon_abacus_best_blitz',
     muted: 'g1689_harpoon_abacus_muted',
   };
@@ -78,8 +80,8 @@
   const FRAME_H = 344;
   const FRAME_PAD_X = 52;
 
-  const ROD_SPACING = (FRAME_W - FRAME_PAD_X * 2) / (NUM_RODS - 1);
-  const ROD_XS = Array.from({ length: NUM_RODS }, (_, i) => FRAME_X + FRAME_PAD_X + i * ROD_SPACING);
+  let ROD_SPACING = (FRAME_W - FRAME_PAD_X * 2) / (NUM_RODS - 1);
+  let ROD_XS = Array.from({ length: NUM_RODS }, (_, i) => FRAME_X + FRAME_PAD_X + i * ROD_SPACING);
 
   const HEAVEN_TOP = FRAME_Y + 14;
   const BEAM_H = 30;
@@ -87,13 +89,23 @@
   const BEAM_BOTTOM = BEAM_Y + BEAM_H;
   const EARTH_BOTTOM = FRAME_Y + FRAME_H - 20;
 
-  const BEAD_RX = 39;
+  let BEAD_RX = 39;
   const BEAD_RY_EARTH = 18;
   const BEAD_RY_HEAVEN = 22;
   const EARTH_STEP = 38;
 
   const MEDALLION_Y = FRAME_Y - 34;
   const RAIL_Y = FRAME_Y + FRAME_H + 74;
+
+  function applyColumnLayout(count) {
+    NUM_RODS = count;
+    ROD_SPACING = (FRAME_W - FRAME_PAD_X * 2) / (NUM_RODS - 1);
+    ROD_XS = Array.from({ length: NUM_RODS }, (_, i) => FRAME_X + FRAME_PAD_X + i * ROD_SPACING);
+    BEAD_RX = NUM_RODS >= 7 ? 30 : 39;
+    state.colPulleyAngles = Array(NUM_RODS).fill(0);
+    state.colCableAmp = Array(NUM_RODS).fill(0);
+    state.colCablePhase = Array(NUM_RODS).fill(0);
+  }
 
   // Pentatonic chime scale (Hz) for ascending rod-lock combos
   const CHIME_FREQS = [392.0, 440.0, 493.88, 587.33, 659.25, 783.99, 880.0, 987.77];
@@ -581,6 +593,26 @@
       if (wave === 2) return [2, 5, 6, 4, 3];
       return [3, 6, 5, 7, 4];
     }
+    if (state.mode === 'storm') {
+      const targets = [];
+      for (let i = 0; i < NUM_RODS; i++) {
+        targets.push(2 + Math.floor(Math.random() * 8)); // 2..9 varied harder values
+      }
+      // Guarantee at least 3 high Heaven-bead targets (5..9) & distinct neighbors
+      let fives = targets.filter((t) => t >= 5).length;
+      for (let i = 0; fives < 3 && i < NUM_RODS; i++) {
+        if (targets[i] < 5) {
+          targets[i] = 5 + ((i * 2 + wave) % 5);
+          fives++;
+        }
+      }
+      for (let i = 1; i < NUM_RODS; i++) {
+        if (targets[i] === targets[i - 1]) {
+          targets[i] = targets[i] >= 8 ? targets[i] - 3 : targets[i] + 1;
+        }
+      }
+      return targets;
+    }
     if (state.mode === 'voyage' && wave === 1) {
       return [1, 2, 5, 3, 4];
     }
@@ -614,9 +646,9 @@
     const targets = generateWaveTargets(wave);
     state.rods = targets.map((t, i) => createRod(i, t));
 
-    if (state.mode === 'voyage' && wave >= 3) {
-      const scrambleCount = wave >= 6 ? 2 : 1;
-      const indices = [0, 1, 2, 3, 4].sort(() => Math.random() - 0.5).slice(0, scrambleCount);
+    if ((state.mode === 'voyage' && wave >= 3) || state.mode === 'storm') {
+      const scrambleCount = state.mode === 'storm' ? Math.min(3, 1 + Math.floor(wave / 2)) : wave >= 6 ? 2 : 1;
+      const indices = Array.from({ length: NUM_RODS }, (_, k) => k).sort(() => Math.random() - 0.5).slice(0, scrambleCount);
       for (const idx of indices) {
         const rod = state.rods[idx];
         const presetH = Math.random() < 0.6;
@@ -635,6 +667,10 @@
       state.tideMax = 90;
       state.tideTime = 90;
       state.lastDangerTick = 0;
+    } else if (state.mode === 'storm') {
+      state.tideMax = Math.max(32, 52 - (wave - 1) * 2.2);
+      state.tideTime = state.tideMax;
+      state.lastDangerTick = 0;
     } else if (state.mode === 'voyage') {
       state.tideMax = wave === 1 ? 60 : Math.max(24, 46 - (wave - 1) * 2.4);
       state.tideTime = state.tideMax;
@@ -645,13 +681,19 @@
       state.lastDangerTick = 0;
     }
 
-    // Minimal wind interference on calm beginner levels
+    // Minimal wind interference on calm beginner levels; brisk gusts on Storm Dock!
     if (state.mode === 'training' || (state.mode === 'voyage' && wave === 1)) {
       state.gust.phase = 'calm';
       state.gust.dir = 1;
       state.gust.duration = state.mode === 'training' ? 28 : 16;
       state.gust.timer = state.gust.duration;
       state.gust.strength = 0;
+    } else if (state.mode === 'storm') {
+      state.gust.phase = 'warning';
+      state.gust.dir = Math.random() < 0.5 ? 1 : -1;
+      state.gust.duration = 2.6;
+      state.gust.timer = 2.6;
+      state.gust.strength = 0.2;
     }
 
     state.spawnCrabTimer = Math.max(3.6, 8.2 - wave * 0.55);
@@ -665,6 +707,7 @@
   function startNewGame(mode = state.mode) {
     AudioEngine.ensure();
     state.mode = mode;
+    applyColumnLayout(mode === 'storm' ? 7 : 5);
     state.best = loadBest(mode);
     state.phase = 'playing';
     state.score = 0;
@@ -731,7 +774,8 @@
   }
 
   function setupMenuPreview() {
-    const demoTargets = [6, 3, 8, 5, 4];
+    applyColumnLayout(state.mode === 'storm' ? 7 : 5);
+    const demoTargets = NUM_RODS === 7 ? [6, 3, 8, 5, 4, 7, 2] : [6, 3, 8, 5, 4];
     state.rods = demoTargets.map((t, i) => {
       const r = createRod(i, t);
       if (i === 0) { r.heavenActive = true; r.earthActive = 1; r.balanced = true; }
@@ -796,7 +840,7 @@
   function updateHUD() {
     setTextCached('score', scoreVal, state.score.toLocaleString());
     setTextCached('best', bestVal, Math.max(state.best, state.score).toLocaleString());
-    setTextCached('mode', modeTag, state.mode === 'training' ? 'TRAINING' : state.mode === 'blitz' ? 'BLITZ' : 'VOYAGE');
+    setTextCached('mode', modeTag, state.mode === 'training' ? 'TRAINING' : state.mode === 'storm' ? 'STORM 7-COL' : state.mode === 'blitz' ? 'BLITZ' : 'VOYAGE');
     setTextCached('wave', waveLabel, `WAVE ${state.wave}`);
     const balancedCount = state.rods.filter((r) => rodValue(r) === r.target).length;
     setTextCached('balancedCount', balancedCountVal, `${balancedCount}/${state.rods.length || NUM_RODS}`);
@@ -1299,7 +1343,7 @@
   let entitySeq = 1;
 
   function spawnCrab() {
-    if (state.mode !== 'voyage' || state.wave < 2) return;
+    if (state.mode === 'training' || state.mode === 'blitz' || (state.mode === 'voyage' && state.wave < 2)) return;
     if (state.crabs.length >= Math.min(3, 1 + Math.floor(state.wave / 3))) return;
 
     const occupied = new Set(state.crabs.map((c) => c.rod));
@@ -2209,10 +2253,13 @@
       stepRodValue(state.selectedRod, 1);
     } else if (key === '-' || key === '_') {
       stepRodValue(state.selectedRod, -1);
-    } else if (key >= '1' && key <= '5') {
-      state.selectedRod = parseInt(key, 10) - 1;
-      if (state.inspectCol >= 0) state.inspectCol = state.selectedRod;
-      AudioEngine.playTick(280 + state.selectedRod * 24);
+    } else if (key >= '1' && key <= '7') {
+      const idx = parseInt(key, 10) - 1;
+      if (idx < NUM_RODS) {
+        state.selectedRod = idx;
+        if (state.inspectCol >= 0) state.inspectCol = state.selectedRod;
+        AudioEngine.playTick(280 + state.selectedRod * 24);
+      }
     }
   });
 
@@ -2220,12 +2267,15 @@
     state.mode = mode;
     modeTrainingBtn.classList.toggle('active', mode === 'training');
     modeVoyageBtn.classList.toggle('active', mode === 'voyage');
+    modeStormBtn.classList.toggle('active', mode === 'storm');
     modeBlitzBtn.classList.toggle('active', mode === 'blitz');
     titleBestVal.textContent = loadBest(mode).toLocaleString();
+    setupMenuPreview();
   };
 
   modeTrainingBtn.addEventListener('click', () => setModeButtons('training'));
   modeVoyageBtn.addEventListener('click', () => setModeButtons('voyage'));
+  modeStormBtn.addEventListener('click', () => setModeButtons('storm'));
   modeBlitzBtn.addEventListener('click', () => setModeButtons('blitz'));
 
   playBtn.addEventListener('click', () => startNewGame(state.mode));
@@ -2343,8 +2393,8 @@
         }
       }
 
-      // Spawn Unstable Cable obstacle (Voyage Wave 2+)
-      if (state.mode === 'voyage' && state.wave >= 2) {
+      // Spawn Unstable Cable obstacle (Voyage Wave 2+ and all Storm waves)
+      if ((state.mode === 'voyage' && state.wave >= 2) || state.mode === 'storm') {
         state.unstableTimerSpawn -= dt;
         if (state.unstableTimerSpawn <= 0) {
           const maxUnstable = state.wave >= 5 ? 2 : 1;
@@ -2368,7 +2418,7 @@
       if (state.repositionChallenge) {
         state.repositionChallenge.timer -= dt;
         if (state.repositionChallenge.timer <= 0) state.repositionChallenge = null;
-      } else if (state.mode === 'voyage' && state.wave >= 3) {
+      } else if ((state.mode === 'voyage' && state.wave >= 3) || state.mode === 'storm') {
         state.challengeTimer -= dt;
         if (state.challengeTimer <= 0) {
           const srcs = state.rods.filter((r) => !r.locked && r.earthActive > 0 && r.snappedTimer <= 0);
@@ -2408,7 +2458,9 @@
           state.shakeMag = Math.max(state.shakeMag, 3.2);
         } else {
           state.gust.phase = 'calm';
-          const nextCalm = Math.max(5.5, 9.5 - state.wave * 0.45) + Math.random() * 2;
+          const nextCalm = state.mode === 'storm'
+            ? Math.max(3.6, 5.6 - state.wave * 0.35) + Math.random() * 1.2
+            : Math.max(5.5, 9.5 - state.wave * 0.45) + Math.random() * 2;
           state.gust.duration = nextCalm;
           state.gust.timer = nextCalm;
         }
@@ -2447,9 +2499,10 @@
 
       // Wind gust force pushes exposed tokens toward unguarded ledges!
       if (state.phase === 'playing' && state.gust.phase === 'active' && tk.tethered <= 0) {
-        const accel = (46 + Math.min(28, state.wave * 3.5)) * state.gust.dir;
+        const accel = (state.mode === 'storm' ? 66 + Math.min(34, state.wave * 4.5) : 46 + Math.min(28, state.wave * 3.5)) * state.gust.dir;
         tk.vx += accel * dt;
-        tk.vx = clamp(tk.vx, -68, 68);
+        const maxV = state.mode === 'storm' ? 88 : 68;
+        tk.vx = clamp(tk.vx, -maxV, maxV);
       } else if (tk.tethered > 0) {
         tk.xLocal = lerp(tk.xLocal, tk.homeX, 1 - Math.exp(-8 * dt));
         tk.vx = 0;
@@ -2706,7 +2759,7 @@
       }
     }
 
-    if (state.mode === 'voyage' && state.wave >= 2) {
+    if ((state.mode === 'voyage' && state.wave >= 2) || state.mode === 'storm') {
       state.spawnCrabTimer -= dt;
       if (state.spawnCrabTimer <= 0) {
         spawnCrab();
