@@ -594,6 +594,10 @@
       return [3, 6, 5, 7, 4];
     }
     if (state.mode === 'storm') {
+      // Curated Final Advanced Puzzle on Wave 3 (total Σ = 52 across NODE A & NODE B!)
+      if (wave >= 3) {
+        return [9, 7, 8, 6, 9, 5, 8];
+      }
       const targets = [];
       for (let i = 0; i < NUM_RODS; i++) {
         targets.push(2 + Math.floor(Math.random() * 8)); // 2..9 varied harder values
@@ -1292,13 +1296,38 @@
     }
   }
 
+  function triggerVictory() {
+    state.phase = 'gameover';
+    state.harpoon = null;
+    state.drag = null;
+    const prevBest = loadBest(state.mode);
+    const isNewBest = state.score > prevBest;
+    if (isNewBest) {
+      saveBest(state.mode, state.score);
+      state.best = state.score;
+    }
+
+    goBadge.textContent = 'HARBOUR MASTERED · VICTORY';
+    goHeading.textContent = 'FINAL LEDGER SEALED!';
+    goScore.textContent = state.score.toLocaleString();
+    goBest.textContent = state.best.toLocaleString();
+    goWave.textContent = '3/3';
+    goCombo.textContent = `×${state.maxCombo}`;
+    newBestBanner.classList.toggle('hidden', !isNewBest);
+    titleBestVal.textContent = state.best.toLocaleString();
+
+    pauseOverlay.classList.add('hidden');
+    gameOverOverlay.classList.remove('hidden');
+    AudioEngine.playGrandReckoning();
+  }
+
   function triggerGrandReckoning() {
     state.phase = 'wave_clear';
-    state.waveClearTimer = 1.6;
+    state.waveClearTimer = (state.mode === 'storm' && state.wave >= 3) ? 2.1 : 1.6;
     state.crabs = [];
     state.drag = null;
 
-    // Now lock ALL 5 columns simultaneously as the Target Ledger seals shut!
+    // Now lock ALL columns simultaneously as the Target Ledger seals shut!
     for (const r of state.rods) {
       r.locked = true;
       r.balanced = true;
@@ -1308,9 +1337,12 @@
       spawnRing(r.x, BEAM_Y + BEAM_H * 0.5, '#7effcf', 52);
     }
 
+    const safeTokens = state.dockTokens.filter((tk) => !tk.falling && tk.respawn <= 0).length;
     const perfectBonus = state.waveMistakes === 0 ? 350 + state.wave * 75 : 0;
     const tideBonus = Math.round(state.tideTime * 12);
-    const waveBonus = 250 * state.wave + perfectBonus + (state.mode === 'voyage' ? tideBonus : 0);
+    const tokenBonus = state.mode === 'storm' ? safeTokens * 100 : 0;
+    const finalBonus = (state.mode === 'storm' && state.wave >= 3) ? 1000 : 0;
+    const waveBonus = 250 * state.wave + perfectBonus + tokenBonus + finalBonus + (state.mode === 'voyage' || state.mode === 'storm' ? tideBonus : 0);
     state.score += waveBonus;
 
     if (state.mode === 'blitz') {
@@ -1322,19 +1354,22 @@
       saveBest(state.mode, state.best);
     }
 
-    state.flashAlpha = 0.3;
+    state.flashAlpha = 0.34;
     state.flashColor = '#ffebb0';
     state.shakeMag = Math.max(state.shakeMag, 9.5);
     AudioEngine.playGrandReckoning();
 
     const cx = STAGE_W * 0.5;
     const cy = BEAM_Y + BEAM_H * 0.5;
-    spawnRing(cx, cy, '#ffe59c', 275);
-    spawnParticles(cx, cy, 46, '#ffe082', 340, Math.PI * 2, 0, 4.5);
-    spawnParticles(cx, cy, 28, '#6cf0c6', 270, Math.PI * 2, 0, 3.8);
-    spawnPopup(cx, BEAM_Y - 38, `LEDGER LOCKED! +${waveBonus}`, '#fff2bd', 26);
+    spawnRing(cx, cy, '#ffe59c', 290);
+    spawnParticles(cx, cy, 54, '#ffe082', 360, Math.PI * 2, 0, 4.6);
+    spawnParticles(cx, cy, 32, '#6cf0c6', 280, Math.PI * 2, 0, 3.9);
+    const titleMsg = finalBonus > 0 ? `FINAL LEDGER SEALED! +${waveBonus}` : `LEDGER LOCKED! +${waveBonus}`;
+    spawnPopup(cx, BEAM_Y - 38, titleMsg, '#fff2bd', 25);
     if (perfectBonus > 0) {
       spawnPopup(cx, BEAM_Y - 6, `CLEAN BALANCE +${perfectBonus}`, '#8affda', 17);
+    } else if (tokenBonus > 0) {
+      spawnPopup(cx, BEAM_Y - 6, `TOKENS SAFE ×${safeTokens} (+${tokenBonus})`, '#ffe899', 16);
     }
     updateHUD();
   }
@@ -2686,8 +2721,12 @@
     if (state.phase === 'wave_clear') {
       state.waveClearTimer -= dt;
       if (state.waveClearTimer <= 0) {
-        state.phase = 'playing';
-        setupWave(state.wave + 1, true);
+        if (state.mode === 'storm' && state.wave >= 3) {
+          triggerVictory();
+        } else {
+          state.phase = 'playing';
+          setupWave(state.wave + 1, true);
+        }
       }
       return;
     }
@@ -4248,7 +4287,8 @@
       ctx.font = '800 8.5px "Segoe UI", system-ui, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(allBal ? 'LOCKED' : 'LEDGER', FRAME_X + 34, MEDALLION_Y);
+      const isFinalLedger = state.mode === 'storm' && state.wave >= 3;
+      ctx.fillText(allBal ? 'LOCKED' : isFinalLedger ? 'FINAL' : 'LEDGER', FRAME_X + 34, MEDALLION_Y);
       ctx.fillText(`${balCount}/${NUM_RODS}`, FRAME_X + FRAME_W - 34, MEDALLION_Y);
       if (state.mode === 'storm') {
         const safeCount = state.dockTokens.filter((tk) => !tk.falling && tk.respawn <= 0).length;
