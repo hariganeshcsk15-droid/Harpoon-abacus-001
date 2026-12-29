@@ -1394,6 +1394,63 @@
     return true;
   }
 
+  function handleTokenLost(tk, dockLayout) {
+    tk.falling = true;
+    tk.fallVy = -36;
+    const pos = getDockTokenWorldPos(tk, dockLayout);
+    state.combo = 0;
+    state.waveMistakes++;
+    state.score = Math.max(0, state.score - 75);
+    state.tideTime = Math.max(0.2, state.tideTime - 2.5);
+    state.shakeMag = Math.max(state.shakeMag, 4.5);
+    state.flashAlpha = Math.max(state.flashAlpha, 0.14);
+    state.flashColor = '#ff8b6b';
+    AudioEngine.playTokenLost();
+    spawnParticles(pos.x, pos.y, 12, '#ff9d7a', 145, Math.PI * 2, 0, 2.8);
+    spawnRing(pos.x, pos.y, '#ff8d6b', 34);
+    spawnPopup(pos.x, pos.y - 14, 'LOST −75 · −2.5s', '#ff9d80', 14);
+    updateHUD();
+  }
+
+  function resolveRodBeadConstraints(rod) {
+    const hMinY = HEAVEN_TOP + BEAD_RY_HEAVEN;
+    const hMaxY = BEAM_Y - BEAD_RY_HEAVEN - 2;
+    const eMinY = BEAM_BOTTOM + BEAD_RY_EARTH + 2;
+    const eMaxY = EARTH_BOTTOM - BEAD_RY_EARTH;
+    const minGap = BEAD_RY_EARTH * 2 + 2; // 38px exact physical bead clearance
+
+    // Heaven bead vs top wooden frame & reckoning beam top edge
+    if (rod.heavenY < hMinY) {
+      rod.heavenY = hMinY;
+      if (rod.heavenVel < -40) rod.heavenSquash = Math.max(rod.heavenSquash, 0.14);
+      rod.heavenVel = Math.max(0, -rod.heavenVel * 0.15);
+    } else if (rod.heavenY > hMaxY) {
+      rod.heavenY = hMaxY;
+      if (rod.heavenVel > 40) rod.heavenSquash = Math.max(rod.heavenSquash, 0.18);
+      rod.heavenVel = Math.min(0, -rod.heavenVel * 0.15);
+    }
+
+    // First pass (top-down): prevent Earth beads from crossing beam bottom or overlapping above neighbor
+    for (let i = 0; i < EARTH_COUNT; i++) {
+      const floor = i === 0 ? eMinY : rod.earthY[i - 1] + minGap;
+      if (rod.earthY[i] < floor) {
+        if (Math.abs(rod.earthVel[i]) > 60) rod.earthSquash[i] = Math.max(rod.earthSquash[i], 0.12);
+        rod.earthY[i] = floor;
+        rod.earthVel[i] = Math.max(0, -rod.earthVel[i] * 0.12);
+      }
+    }
+
+    // Second pass (bottom-up): prevent Earth beads from crossing frame bottom or overlapping below neighbor
+    for (let i = EARTH_COUNT - 1; i >= 0; i--) {
+      const ceil = i === EARTH_COUNT - 1 ? eMaxY : rod.earthY[i + 1] - minGap;
+      if (rod.earthY[i] > ceil) {
+        if (Math.abs(rod.earthVel[i]) > 60) rod.earthSquash[i] = Math.max(rod.earthSquash[i], 0.12);
+        rod.earthY[i] = ceil;
+        rod.earthVel[i] = Math.min(0, -rod.earthVel[i] * 0.12);
+      }
+    }
+  }
+
   function rescueMostEndangeredToken() {
     let best = null;
     let bestScore = -1;
@@ -2384,37 +2441,35 @@
 
       tk.xLocal += tk.vx * dt;
 
-      // Left edge check (guarded railing stops token; unguarded ledge drops it!)
-      if (tk.xLocal < tk.minX) {
-        if (tk.guardL) {
-          tk.xLocal = tk.minX;
-          tk.vx = Math.abs(tk.vx) * 0.15;
-        } else {
-          tk.falling = true;
-          tk.fallVy = -30;
-          const pos = getDockTokenWorldPos(tk, dockLayout);
-          state.combo = 0;
-          state.score = Math.max(0, state.score - 50);
-          AudioEngine.playTokenLost();
-          spawnPopup(pos.x, pos.y - 12, 'BLOWN OFF!', '#ff9d80', 14);
-          updateHUD();
-        }
-      }
+      // Accurate platform, guarded-rail, and unguarded-ledge collision check
+      const tokenRadius = 11.5;
+      const effMinX = tk.guardL ? tk.minX + tokenRadius * 0.45 : tk.minX;
+      const effMaxX = tk.guardR ? tk.maxX - tokenRadius * 0.45 : tk.maxX;
 
-      // Right edge check (guarded railing stops token; unguarded ledge drops it!)
-      if (tk.xLocal > tk.maxX) {
-        if (tk.guardR) {
-          tk.xLocal = tk.maxX;
-          tk.vx = -Math.abs(tk.vx) * 0.15;
+      if (tk.xLocal < effMinX) {
+        if (tk.guardL) {
+          // Guarded railing absorbs & deflects the lightweight token safely!
+          tk.xLocal = effMinX;
+          if (Math.abs(tk.vx) > 18) {
+            const p = getDockTokenWorldPos(tk, dockLayout);
+            spawnParticles(p.x - tokenRadius, p.y, 4, '#fae5ab', 65, 1.2, 0, 2.0);
+            AudioEngine.playTick(310);
+          }
+          tk.vx = Math.abs(tk.vx) * 0.22;
         } else {
-          tk.falling = true;
-          tk.fallVy = -30;
-          const pos = getDockTokenWorldPos(tk, dockLayout);
-          state.combo = 0;
-          state.score = Math.max(0, state.score - 50);
-          AudioEngine.playTokenLost();
-          spawnPopup(pos.x, pos.y - 12, 'BLOWN OFF!', '#ff9d80', 14);
-          updateHUD();
+          handleTokenLost(tk, dockLayout);
+        }
+      } else if (tk.xLocal > effMaxX) {
+        if (tk.guardR) {
+          tk.xLocal = effMaxX;
+          if (Math.abs(tk.vx) > 18) {
+            const p = getDockTokenWorldPos(tk, dockLayout);
+            spawnParticles(p.x + tokenRadius, p.y, 4, '#fae5ab', 65, 1.2, Math.PI, 2.0);
+            AudioEngine.playTick(310);
+          }
+          tk.vx = -Math.abs(tk.vx) * 0.22;
+        } else {
+          handleTokenLost(tk, dockLayout);
         }
       }
     }
@@ -2488,6 +2543,9 @@
         }
         rod.earthSquash[i] = Math.max(0, rod.earthSquash[i] - dt * 2.4);
       }
+
+      // Enforce accurate cable boundaries & bead-to-bead non-penetration collisions
+      resolveRodBeadConstraints(rod);
     }
 
     // Particles, popups, rings
